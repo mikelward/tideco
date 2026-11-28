@@ -627,3 +627,34 @@ test("a share goes back to what it was, a lone window's width included", () => {
   assert.equal(ws.restoreShare(s, n, "hd", {}), s, "a record that names no share");
   assert.equal(ws.restoreShare(s, "gone", "hd", { singleWidth: 0.5 }), s, "a workspace since gone");
 });
+
+test("renameWindows handles chained and cyclic IDs without dropping windows", () => {
+  let s = ws.create(["hd"]);
+  s = ws.addWindow(s, 11, "hd");
+  s = ws.addWindow(s, 12, "hd");
+  s = ws.send(s, 12, "re");
+  s = ws.focused(s, 11);
+  // Chain: 11 -> 12, 12 -> 13 (12 is both a target and a source).
+  const chained = ws.renameWindows(s, new Map([[11, 12], [12, 13]]));
+  assert.equal(chained.windows[11], undefined);
+  assert.equal(chained.windows[12]?.ws, "in");
+  assert.equal(chained.windows[13]?.ws, "re");
+  assert.deepEqual(chained.workspaces.in.windows, [12]);
+  assert.equal(chained.workspaces.in.focused, 12);
+  assert.deepEqual(chained.workspaces.re.windows, [13]);
+  // Cycle: 11 -> 12, 12 -> 11.
+  const swapped = ws.renameWindows(s, new Map([[11, 12], [12, 11]]));
+  assert.equal(swapped.windows[11]?.ws, "re");
+  assert.equal(swapped.windows[12]?.ws, "in");
+  assert.deepEqual(swapped.workspaces.in.windows, [12]);
+  assert.equal(swapped.workspaces.in.focused, 12);
+  assert.deepEqual(swapped.workspaces.re.windows, [11]);
+  // Blocked chain: 13 is occupied and not moving, so neither 12 -> 13 nor 11 -> 12 runs.
+  let s3 = ws.addWindow(s, 13, "hd");
+  s3 = ws.send(s3, 13, "oc");
+  const blocked = ws.renameWindows(s3, new Map([[11, 12], [12, 13]]));
+  assert.equal(blocked.windows[11]?.ws, "in");
+  assert.equal(blocked.windows[12]?.ws, "re");
+  assert.equal(blocked.windows[13]?.ws, "oc");
+});
+

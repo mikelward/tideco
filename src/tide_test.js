@@ -2720,3 +2720,72 @@ test("a long title is redacted before it's shortened, so no address shows", asyn
   assert.doesNotMatch(texts(trail).join("\n"), /firstname|lastname/);
   assert.match(texts(trail)[0], /^focus window 1 "Inbox \(123\) - user@example\.com - Gmail" → window 2 "Two"/);
 });
+
+test("tabLoaded queued while an app window's first sync is in flight still floats it", async () => {
+  const { chrome, tide } = await setup([HD], [on(HD, 1, { focused: true })]);
+  chrome.syncStore.settings = { floating: [{ site: "meet.google.com" }] };
+  await tide.event();
+  // Window 2 opens without a URL yet; while event() is in flight (before
+  // tide.state knows window 2), the tab finishes loading and tabLoaded() queues.
+  chrome.open(on(HD, 2, { type: "app", url: "" }));
+  let queued = false;
+  let loaded;
+  const origGetAll = chrome.windows.getAll.bind(chrome.windows);
+  chrome.windows.getAll = async (opts) => {
+    const res = await origGetAll(opts);
+    if (!queued) {
+      queued = true;
+      chrome.win(2).url = MEET;
+      loaded = tide.tabLoaded(20);
+    }
+    return res;
+  };
+  await tide.event();
+  await loaded;
+  assert.equal(tide.state.windows[2].floating, true);
+});
+
+test("apply skips focusing a window that refused to restore", async () => {
+  const { chrome, tide } = await setup([HD], [on(HD, 1, { focused: true }), on(HD, 2)]);
+  await tide.command("send-2");
+  // Window 1 (sent to workspace 2) refuses to restore (e.g. closed before setState).
+  const origUpdate = chrome.windows.update.bind(chrome.windows);
+  const focusedAttempts = [];
+  chrome.windows.update = async (id, props) => {
+    if (id === 1 && props.state === "normal") throw new Error("No window with id: 1.");
+    if (id === 1 && props.focused) {
+      focusedAttempts.push(id);
+      throw new Error("No window with id: 1.");
+    }
+    return origUpdate(id, props);
+  };
+  await tide.command("workspace-2");
+  assert.deepEqual(focusedAttempts, [], "must not focus a window just removed as refused");
+  assert.equal(tide.state.windows[1], undefined);
+  assert.ok(tide.state.refused.includes(1));
+});
+
+test("a reopened pinned app floats from the start under its site's rule", async () => {
+  const { chrome, tide } = await setup([HD], [on(HD, 1, { focused: true })]);
+  const clock = timed(tide);
+  chrome.grantedPermissions.delete("tabs");
+  chrome.syncStore.settings = {
+    workspaceSettings: { in: { pinnedApps: ["app-meet"] } },
+    floating: [{ site: "https://meet.google.com" }],
+  };
+  await tide.event();
+  await tide.command("app-meet");
+  const [{ id: first }] = chrome.created.filter((c) => c.url === "https://meet.google.com/");
+  assert.equal(tide.state.windows[first].floating, true);
+  // Closing the pinned app schedules reopen(); running it must float the
+  // reopened popup even without tabs permission.
+  close(chrome, first);
+  await tide.event();
+  await clock.fire();
+  const created = chrome.created.filter((c) => c.url === "https://meet.google.com/");
+  assert.equal(created.length, 2);
+  const second = created[1].id;
+  assert.equal(tide.state.windows[second].floating, true);
+  assert.equal(chrome.updates.some((u) => u.id === second && "width" in u), false, "never tiled, not even once");
+});
+

@@ -225,13 +225,13 @@ export class Tide {
   // the new one may be reachable where the old wasn't (a new tab page
   // becoming a website), so forget the tab and look at the dim afresh.
   tabLoaded(tabId) {
-    // With the dim off there's nothing to dim, so skip the sync, but the
-    // window's URLs still changed, and a restart matches by them (§14.2).
-    // A window waiting on its site for a float rule (§5.4) needs the sync,
-    // which decides it.
-    const waiting = Object.values(this.state?.windows ?? {}).some((info) => !info.ruled);
-    if (this.state && !this.dimOn() && !waiting) return this.run(() => this.rememberUrls(), "a page loaded");
     return this.run(async () => {
+      // With the dim off there's nothing to dim, so skip the sync, but the
+      // window's URLs still changed, and a restart matches by them (§14.2).
+      // A window waiting on its site for a float rule (§5.4) needs the sync,
+      // which decides it.
+      const waiting = Object.values(this.state?.windows ?? {}).some((info) => !info.ruled);
+      if (this.state && !this.dimOn() && !waiting) return this.rememberUrls();
       await this.sync();
       this.state.dimmed = (this.state.dimmed ?? []).filter((id) => id !== tabId);
       await this.apply();
@@ -726,6 +726,7 @@ export class Tide {
       const w = await this.open({ url: app.url, type: "popup", focused: false, left: a.left, top: a.top }, display, { to: n });
       this.state.appPopups.push(w.id);
       this.state.windows[w.id].app = command;
+      this.ruleAppFloat(w.id, app.url);
       await this.apply();
     }, `reopening ${command}, pinned on ${n}`);
   }
@@ -1206,13 +1207,16 @@ export class Tide {
     this.state.appPopups.push(w.id);
     const key = appOfUrl(app.url, this.apps)?.command;
     if (key) this.state.windows[w.id].app = key;
-    // A rule for its site floats it from the start (§5.4), not after a tile.
-    const info = this.state.windows[w.id];
-    if (info && !info.ruled) {
-      info.ruled = true;
-      if (coveringRule(this.settings.floating, new URL(app.url).origin) >= 0) info.floating = true;
-    }
+    this.ruleAppFloat(w.id, app.url);
     return homeApp && focused ? this.activate(w.id) : w.id;
+  }
+
+  // A rule for an app's site floats it from the start (§5.4), not after a tile.
+  ruleAppFloat(id, url) {
+    const info = this.state.windows[id];
+    if (!info || info.ruled) return;
+    info.ruled = true;
+    if (coveringRule(this.settings.floating, new URL(url).origin) >= 0) info.floating = true;
   }
 
   // A display with no window of the workspace showing gets a home window, so
@@ -1264,7 +1268,7 @@ export class Tide {
 
   // Make the screen match the state, then save it.
   async apply(focus = null) {
-    const s = this.state;
+    let s = this.state;
     const minimizedNow = new Set([...this.windows.values()].filter((w) => w.state === "minimized").map((w) => w.id));
     const { restore, minimize } = ws.plan(s, minimizedNow);
     // Keep the snapshot current with what each update returns, so every
@@ -1297,6 +1301,8 @@ export class Tide {
       this.windows.delete(id);
       this.state.refused = [...new Set([...(this.state.refused ?? []), id])];
     }
+    s = this.state;
+    if (refusedNow.includes(focus)) focus = null;
 
     // Only windows tiled now have a placement to judge a resize by; one
     // that's floating, hidden or maximized gets a new one when it tiles.

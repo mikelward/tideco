@@ -544,14 +544,34 @@ export function restoreShare(state, name, displayId, share) {
 // keeps its workspace, place in the stack, and everything else tide knows.
 export function renameWindows(state, renames) {
   const s = clone(state);
+  const active = new Map();
+  const targets = new Set();
   for (const [from, to] of renames) {
-    if (!(from in s.windows) || to in s.windows) continue;
-    s.windows[to] = s.windows[from];
-    delete s.windows[from];
-    for (const w of Object.values(s.workspaces)) {
-      w.windows = w.windows.map((id) => (id === from ? to : id));
-      if (w.focused === from) w.focused = to;
+    if (from === to || !(from in s.windows) || active.has(from) || targets.has(to)) continue;
+    active.set(from, to);
+    targets.add(to);
+  }
+  // Drop any rename whose target is occupied by a window not itself moving away.
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const [from, to] of active) {
+      if (to in s.windows && !active.has(to)) {
+        active.delete(from);
+        changed = true;
+      }
     }
+  }
+  if (active.size === 0) return s;
+  const moved = new Map();
+  for (const [from, to] of active) {
+    moved.set(to, s.windows[from]);
+    delete s.windows[from];
+  }
+  for (const [to, info] of moved) s.windows[to] = info;
+  for (const w of Object.values(s.workspaces)) {
+    w.windows = w.windows.map((id) => active.get(id) ?? id);
+    if (active.has(w.focused)) w.focused = active.get(w.focused);
   }
   return s;
 }

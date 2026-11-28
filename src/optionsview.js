@@ -133,19 +133,28 @@ const HOOKS = {
     // Off takes them out of the list too: with all sites allowed for
     // dimming, their access stays, so the list is what turns them off.
     off: async () => {
+      const before = watchedSites;
       watchedSites = watchedSites.filter((s) => !DEFAULT_SITES.includes(s));
-      return save();
+      if (await save()) return true;
+      watchedSites = before;
+      return false;
     },
     // Allowing them puts back any you'd removed.
     allowed: async () => {
       const missing = DEFAULT_SITES.filter((s) => !watchedSites.includes(s));
       if (missing.length === 0) return;
-      watchedSites.push(...missing);
-      await save();
+      const before = watchedSites;
+      watchedSites = [...watchedSites, ...missing];
+      if (!(await save())) watchedSites = before;
     },
   },
   // Every page is undimmed while tide can still reach them.
-  dim: { off: () => chrome.runtime.sendMessage({ dim: false }) },
+  dim: {
+    off: async () => {
+      if (!(await chrome.runtime.sendMessage({ dim: false }))) throw new Error("tide couldn't undim the windows");
+      return true;
+    },
+  },
 };
 const ALL_EXTRAS = BASE_EXTRAS.map((e) => ({ ...e, ...HOOKS[e.id] }));
 // Off chromeOS, only what works there (§14.6).
@@ -162,8 +171,7 @@ async function renderPermissions() {
       const toggle = button(on ? "Turn off" : "Allow", `${on ? "Turn off" : "Allow"}: ${extra.title}`, async () => {
         try {
           if (on) {
-            if (extra.off && !(await extra.off())) throw new Error("tide couldn't undim the windows");
-            await chrome.permissions.remove(extra.access);
+            if (!extra.off || (await extra.off())) await chrome.permissions.remove(extra.access);
           } else if (await chrome.permissions.request(extra.access)) {
             await extra.allowed?.();
           }
@@ -196,6 +204,7 @@ async function renderWatched() {
         }));
       }
       li.append(" ", button("×", `Stop showing unread counts for ${site}`, async () => {
+        const before = watchedSites;
         watchedSites = watchedSites.filter((s) => s !== site);
         if (await save()) {
           // Gives back this site's access; with all-sites access for dimming
@@ -203,6 +212,8 @@ async function renderWatched() {
           await chrome.permissions.remove({ origins: [pattern(site)] });
           renderWatched();
           renderPermissions();
+        } else {
+          watchedSites = before;
         }
       }));
       return li;
@@ -676,10 +687,13 @@ $("watch-form").addEventListener("submit", async (e) => {
     showErrors([`tide needs access to ${origin} to show its unread counts`]);
     return;
   }
-  if (!watchedSites.includes(origin)) watchedSites.push(origin);
+  const before = watchedSites;
+  if (!watchedSites.includes(origin)) watchedSites = [...watchedSites, origin];
   if (await save()) {
     $("watch-site").value = "";
     renderWatched();
+  } else {
+    watchedSites = before;
   }
 });
 

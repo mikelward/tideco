@@ -409,6 +409,15 @@ test("on chromeOS, the name prompt's move is asked by tide's pages only, by a va
   assert.equal(answer, false);
 });
 
+test("on chromeOS, commands via runtime.onMessage are accepted from tide's pages only", async () => {
+  const w = await startWorker("cros");
+  const site = { url: "https://example.com/", tab: { id: 5, windowId: 6, url: "https://example.com/" } };
+  let answer = "none";
+  await fire(w, "runtime.onMessage", { command: "popup" }, site, (a) => (answer = a));
+  assert.equal(answer, undefined, "a website cannot invoke commands");
+  assert.equal(w.calls.some(([name]) => name === "windows.create"), false);
+});
+
 // tide for Linux and macOS put the overview on Super+W for now, but here
 // Search+W is the name prompt, so the overview has no key yet (§6.5, §7.1).
 test("the overview is a command with no key yet, and Search+W stays the name prompt", () => {

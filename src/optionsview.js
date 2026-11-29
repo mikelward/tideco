@@ -496,7 +496,13 @@ async function save(value = fromForm()) {
   const { settings, errors: found } = resolve(value);
   showErrors(found);
   if (found.length > 0) return false;
-  await chrome.storage.sync.set({ [SETTINGS_KEY]: pick(settings, SHARED) });
+  try {
+    await chrome.storage.sync.set({ [SETTINGS_KEY]: pick(settings, SHARED) });
+  } catch (e) {
+    console.error("tide: couldn't save shared settings:", e);
+    showErrors([`couldn't save settings: ${e?.message ?? e}`]);
+    return false;
+  }
   json.value = JSON.stringify(pick(settings, SHARED), null, 2);
   nameHomeApps(settings.apps);
   renameKeys(settings.apps);
@@ -655,9 +661,15 @@ async function saveLocal() {
   showErrors(found);
   if (found.length > 0) return false;
   // Merged in, so other overrides this Chromebook keeps stay.
-  const kept = (await chrome.storage.local.get(SETTINGS_KEY))[SETTINGS_KEY];
-  const base = kept && typeof kept === "object" && !Array.isArray(kept) ? kept : {};
-  await chrome.storage.local.set({ [SETTINGS_KEY]: { ...base, ...pick(settings, PER_MACHINE) } });
+  try {
+    const kept = (await chrome.storage.local.get(SETTINGS_KEY))[SETTINGS_KEY];
+    const base = kept && typeof kept === "object" && !Array.isArray(kept) ? kept : {};
+    await chrome.storage.local.set({ [SETTINGS_KEY]: { ...base, ...pick(settings, PER_MACHINE) } });
+  } catch (e) {
+    console.error("tide: couldn't save local settings:", e);
+    showErrors([`couldn't save settings: ${e?.message ?? e}`]);
+    return false;
+  }
   return true;
 }
 

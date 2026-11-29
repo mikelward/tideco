@@ -528,7 +528,7 @@ export function setSingleWidth(state, name, displayId, width) {
 // or {singleWidth}, null for none, as layoutOf gave it before a resize set
 // it (§5.3). Stored, so null, which JSON keeps, not undefined.
 export function restoreShare(state, name, displayId, share) {
-  if (!(name in state.workspaces)) return state;
+  if (!Object.hasOwn(state.workspaces, name)) return state;
   const single = share && "singleWidth" in share;
   if (!single && !(share?.mode in layoutOf(state, name, displayId).modes)) return state;
   const s = clone(state);

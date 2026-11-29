@@ -172,7 +172,7 @@ function handle(message, sender, respond) {
     return true;
   };
   // The launcher waits for each step before it closes itself (§9.4).
-  if (commands.has(message?.command)) return done(tide.command(message.command, "launcher"));
+  if (fromTide && commands.has(message?.command)) return done(tide.command(message.command, "launcher"));
   const valid = (name) => typeof name === "string" && checkName(name).name === name;
   if (fromTide && valid(message?.workspace)) return done(tide.workspace(message.workspace));
   if (fromTide && valid(message?.moveTo)) return done(tide.moveTo(message.moveTo));

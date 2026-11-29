@@ -95,7 +95,12 @@ export class Pictures {
     try {
       const raw = await this.api.tabs.captureVisibleTab(id, { format: "jpeg", quality: 80 });
       const url = await this.shrink(raw);
+      if (!this.taken.has(id)) return "failed";
       await this.api.storage.session.set({ [pictureKey(id)]: { url, at: t } });
+      if (!this.taken.has(id)) {
+        await this.api.storage.session.remove(pictureKey(id));
+        return "failed";
+      }
       return "taken";
     } catch (e) {
       // chrome:// pages, the Web Store and other extensions' pages refuse,
@@ -103,7 +108,7 @@ export class Pictures {
       // the rest are debug.
       const log = this.failed.has(id) ? console.debug : console.warn;
       log(`tide: couldn't take window ${id}'s picture; it shows its icon:`, e?.message ?? e);
-      this.failed.add(id);
+      if (this.taken.has(id)) this.failed.add(id);
       return "failed";
     }
   }

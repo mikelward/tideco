@@ -261,3 +261,55 @@ test("the settings say what's missing", async () => {
   assert.match(bridgeText(true, { state: "forbidden" }).detail, /setup again/);
   assert.match(bridgeText(true, null).state, /connecting/);
 });
+
+test("stop() while connect() or closed() is awaiting does not open a port or schedule a retry", async () => {
+  let releasePerm;
+  const chrome = fakeChrome();
+  chrome.permissions.contains = () => new Promise((resolve) => {
+    releasePerm = () => resolve(true);
+  });
+  const timers = new Timers();
+  const bridge = new TabsBridge(chrome, { timers });
+  const starting = bridge.start();
+  await bridge.stop();
+  releasePerm();
+  await starting;
+  assert.equal(chrome.ports.length, 0, "connect() must not open a port after stop()");
+  assert.deepEqual(chrome.session[STATUS_KEY], { state: "off", message: "" });
+
+  // stop() while closed() is awaiting storage.session.set.
+  const chrome2 = fakeChrome();
+  const timers2 = new Timers();
+  const bridge2 = new TabsBridge(chrome2, { timers: timers2 });
+  await bridge2.start();
+  let releaseSet;
+  const origSet = chrome2.storage.session.set.bind(chrome2.storage.session);
+  let holdNext = true;
+  chrome2.storage.session.set = (items) => {
+    if (!holdNext) return origSet(items);
+    holdNext = false;
+    return new Promise((resolve) => {
+      releaseSet = () => resolve(origSet(items));
+    });
+  };
+  chrome2.ports[0].onDisconnect.fire();
+  const stopping = bridge2.stop();
+  releaseSet();
+  await stopping;
+  await settle();
+  assert.equal(timers2.due.size, 0, "closed() must not schedule a retry timer after stop()");
+});
+
+test("messages from a stale port are ignored", async () => {
+  const chrome = fakeChrome();
+  const bridge = new TabsBridge(chrome, { timers: new Timers() });
+  await bridge.start();
+  const stale = chrome.ports[0];
+  await bridge.stop();
+  stale.onMessage.fire({ type: "activate", tabId: 11, windowId: 1 });
+  stale.onMessage.fire({ type: "hello", version: 1 });
+  await settle();
+  assert.deepEqual(chrome.updates, [], "stale port must not activate tabs");
+  assert.deepEqual(chrome.session[STATUS_KEY], { state: "off", message: "" }, "stale port must not overwrite status");
+});
+

@@ -89,6 +89,7 @@ export class TabsBridge {
     this.retry = null;
     this.gather = null;
     this.status = null;
+    this.gen = 0;
   }
 
   async setStatus(state, message = "") {
@@ -112,10 +113,13 @@ export class TabsBridge {
 
   async connect() {
     if (this.port || this.retry) return;
+    const gen = this.gen;
     if (!(await this.api.permissions.contains(ACCESS))) {
+      if (gen !== this.gen) return;
       await this.setStatus("off");
       return;
     }
+    if (gen !== this.gen) return;
     // Chrome adds connectNative with the permission; a grant it hasn't
     // applied yet needs the extension reloaded.
     if (typeof this.api.runtime.connectNative !== "function") {
@@ -123,6 +127,7 @@ export class TabsBridge {
       return;
     }
     await this.setStatus("connecting");
+    if (gen !== this.gen) return;
     let port;
     try {
       port = this.api.runtime.connectNative(HOST);
@@ -145,11 +150,13 @@ export class TabsBridge {
   // MV3 worker running (Chrome 105+), so this retries while the worker
   // lives; a worker that stops meanwhile retries at its next start.
   async closed(message) {
+    const gen = this.gen;
     if (this.gather) this.timers.clearTimeout(this.gather);
     this.gather = null;
     const state = closedState(message);
     console.warn(`tide: tide's tab list (${HOST}) closed: ${message}`);
     await this.setStatus(state, message);
+    if (gen !== this.gen) return;
     const wait = retrySeconds(this.attempt++);
     this.retry = this.timers.setTimeout(() => {
       this.retry = null;
@@ -159,6 +166,7 @@ export class TabsBridge {
 
   // You turned it off: close the port, and stop retrying.
   async stop() {
+    this.gen++;
     if (this.retry) this.timers.clearTimeout(this.retry);
     if (this.gather) this.timers.clearTimeout(this.gather);
     this.retry = null;
@@ -171,6 +179,7 @@ export class TabsBridge {
   }
 
   received(port, raw) {
+    if (this.port !== port) return;
     const m = hostMessage(raw);
     if (m.error) {
       console.warn(`tide: ignoring a message from tide's tab list: ${m.error}`);

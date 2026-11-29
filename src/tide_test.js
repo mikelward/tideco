@@ -2789,3 +2789,105 @@ test("a reopened pinned app floats from the start under its site's rule", async 
   assert.equal(chrome.updates.some((u) => u.id === second && "width" in u), false, "never tiled, not even once");
 });
 
+test("multi-event restart maps a restored window whose new ID collides with a still-waiting window's old ID", async () => {
+  const { chrome, tide } = await setup([HD], [
+    on(HD, 10, { focused: true, url: "https://a.example/" }),
+    on(HD, 20, { url: "https://b.example/" }),
+    on(HD, 30, { url: "https://c.example/" }),
+  ]);
+  await tide.command("send-2"); // 10 -> re
+  await tide.command("workspace-1");
+  await tide.command("send-3"); // 20 -> oc
+  const wsOf = (id) => tide.state.windows[id].ws;
+  const ws10 = wsOf(10);
+  const ws20 = wsOf(20);
+  const ws30 = wsOf(30);
+  assert.notEqual(ws10, ws20);
+  assert.notEqual(ws20, ws30);
+  assert.notEqual(ws10, ws30);
+
+  // Browser restarts with new IDs: first event restores only 10 as new ID 100.
+  chrome.wins = [];
+  chrome.open(on(HD, 100, { focused: true, url: "https://a.example/" }));
+  const t2 = new Tide(chrome);
+  await t2.event();
+  assert.equal(t2.state.windows[100].ws, ws10);
+  assert.ok(t2.state.restoring && 20 in t2.state.restoring && 30 in t2.state.restoring);
+
+  // Second event restores old 20 with new ID 30 (colliding with still-waiting old 30!).
+  chrome.open(on(HD, 30, { url: "https://b.example/" }));
+  await t2.event();
+  assert.equal(t2.state.windows[30].ws, ws20, "new ID 30 must get old 20's workspace");
+  assert.equal(t2.state.workspaces[ws20].windows.filter((id) => id === 30).length, 1, "no duplicate ID 30");
+  assert.ok(t2.state.restoring && 30 in t2.state.restoring && !(20 in t2.state.restoring));
+
+  // Third event restores old 30 with new ID 200; live window 30 must stay untouched!
+  chrome.open(on(HD, 200, { url: "https://c.example/" }));
+  await t2.event();
+  assert.equal(t2.state.windows[30].ws, ws20, "live window 30 must keep its workspace");
+  assert.equal(t2.state.windows[200].ws, ws30, "old 30 restored as 200 must get old 30's workspace");
+  assert.equal(t2.state.restoring, undefined);
+});
+
+test("a window closing mid-apply or mid-dashboard does not abort saving state", async () => {
+  const { chrome, tide } = await setup([HD], [on(HD, 1, { focused: true }), on(HD, 2)]);
+  // Window 2 closes concurrently during tiling placement in apply().
+  const origUpdate = chrome.windows.update.bind(chrome.windows);
+  let failPlace = true;
+  chrome.windows.update = async (id, props) => {
+    if (failPlace && id === 2 && "left" in props) {
+      failPlace = false;
+      throw new Error("No window with id: 2.");
+    }
+    return origUpdate(id, props);
+  };
+  let saved = false;
+  const origSet = chrome.storage.local.set.bind(chrome.storage.local);
+  chrome.storage.local.set = async (items) => {
+    if ("state" in items) saved = true;
+    return origSet(items);
+  };
+  await tide.command("focus-next");
+  assert.equal(saved, true, "state must still be saved after a concurrent window close");
+
+  // Dashboard already closed when toggling it off.
+  chrome.windows.update = origUpdate;
+  await tide.command("popup");
+  const dashId = tide.state.dashboard;
+  assert.ok(dashId !== undefined);
+  const origRemove = chrome.windows.remove.bind(chrome.windows);
+  chrome.windows.remove = async (id) => {
+    if (id === dashId) throw new Error(`No window with id: ${id}.`);
+    return origRemove(id);
+  };
+  await tide.command("popup");
+  assert.equal(tide.state.dashboard, undefined, "dashboard state cleared even if already closed");
+});
+
+test("multi-event restart preserves stack order when multiple waiting windows restore together", async () => {
+  const { chrome, tide } = await setup([HD], [
+    on(HD, 10, { focused: true, url: "https://a.example/" }),
+    on(HD, 20, { tabs: [{ id: 201, url: "https://b1.example/" }] }),
+    on(HD, 30, { tabs: [{ id: 301, url: "https://c1.example/" }, { id: 302, url: "https://c2.example/" }] }),
+  ]);
+  // Put 10 on re, leaving 20 then 30 in stack order on in.
+  await tide.command("send-2");
+  assert.deepEqual(tide.state.workspaces.in.windows, [20, 30]);
+
+  // First restart event restores only 10 (on re); 20 and 30 wait in restoring.
+  chrome.wins = [];
+  chrome.open(on(HD, 100, { focused: true, url: "https://a.example/" }));
+  const t2 = new Tide(chrome);
+  await t2.event();
+  assert.ok(t2.state.restoring && 20 in t2.state.restoring && 30 in t2.state.restoring);
+
+  // Second event restores both 20 (1 URL match) and 30 (2 URL matches, higher score).
+  chrome.open(on(HD, 200, { tabs: [{ id: 2001, url: "https://b1.example/" }] }));
+  chrome.open(on(HD, 300, { tabs: [{ id: 3001, url: "https://c1.example/" }, { id: 3002, url: "https://c2.example/" }] }));
+  await t2.event();
+  assert.deepEqual(t2.state.workspaces.in.windows, [200, 300], "stored stack order [20, 30] must be preserved as [200, 300]");
+});
+
+
+
+

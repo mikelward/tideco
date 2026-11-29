@@ -112,3 +112,31 @@ test("a closed window's picture goes, even one an earlier worker took", async ()
   assert.deepEqual(Object.keys(picturesIn(chrome.sessionStore)), ["2"]);
   assert.equal(chrome.sessionStore.other, 1);
 });
+
+test("a window forgotten while capture is in flight doesn't write back or stay failed", async () => {
+  const { chrome, pictures, tick } = setup();
+  let releaseCapture;
+  const origCapture = chrome.tabs.captureVisibleTab.bind(chrome.tabs);
+  chrome.tabs.captureVisibleTab = (id, opts) => new Promise((resolve) => {
+    releaseCapture = () => resolve(origCapture(id, opts));
+  });
+  const pending = pictures.take(1);
+  await pictures.forget(new Set([2]));
+  releaseCapture();
+  assert.equal(await pending, "failed");
+  assert.equal(chrome.sessionStore[pictureKey(1)], undefined, "forgotten window must not be written back");
+  assert.equal(pictures.failed.has(1), false, "forgotten window must not be left in failed");
+
+  // Also when capture rejects after forget().
+  tick(CAPTURE_GAP);
+  let rejectCapture;
+  chrome.tabs.captureVisibleTab = () => new Promise((_, reject) => {
+    rejectCapture = () => reject(new Error("No window with id: 2."));
+  });
+  const pendingErr = pictures.take(2);
+  await pictures.forget(new Set([3]));
+  rejectCapture();
+  assert.equal(await pendingErr, "failed");
+  assert.equal(pictures.failed.has(2), false, "forgotten window must not be added to failed on error");
+});
+

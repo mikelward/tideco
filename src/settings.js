@@ -357,7 +357,7 @@ export function resolve(sync, local) {
       continue;
     }
     for (const [key, value] of Object.entries(source)) {
-      if (!(key in CHECKS)) {
+      if (!Object.hasOwn(CHECKS, key)) {
         errors.push(`unknown setting: ${key}`);
         continue;
       }

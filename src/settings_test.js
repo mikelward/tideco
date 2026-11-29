@@ -361,3 +361,9 @@ test("a shared setting that doesn't load, or wouldn't, isn't overwritten", async
   assert.deepEqual(good.box.stored, {});
   await assert.rejects(editShared(syncStore([]), "floating", () => ({ value: [] })), /settings must be an object/);
 });
+
+test("resolve treats inherited Object.prototype keys as unknown settings", () => {
+  const { errors } = resolve({ toString: 1, constructor: 2 });
+  assert.deepEqual(errors, ["unknown setting: toString", "unknown setting: constructor"]);
+});
+

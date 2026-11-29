@@ -626,6 +626,8 @@ test("a share goes back to what it was, a lone window's width included", () => {
   assert.equal(ws.layoutOf(s, n, "hd").singleWidth, undefined, "back to the rule, after a save");
   assert.equal(ws.restoreShare(s, n, "hd", {}), s, "a record that names no share");
   assert.equal(ws.restoreShare(s, "gone", "hd", { singleWidth: 0.5 }), s, "a workspace since gone");
+  assert.equal(ws.restoreShare(s, "toString", "hd", { singleWidth: 0.5 }), s, "an inherited Object.prototype key is not a workspace");
+  assert.equal(ws.restoreShare(s, "constructor", "hd", { mode: "tile", mfact: 0.5 }), s, "constructor is not a workspace");
 });
 
 test("renameWindows handles chained and cyclic IDs without dropping windows", () => {

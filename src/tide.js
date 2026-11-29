@@ -744,26 +744,16 @@ export class Tide {
     if (!stored) return none;
     const oldIds = Object.keys(stored.windows).map(Number);
     const present = (id) => all.some((w) => w.id === id);
-    let state = stored;
     let candidates = all;
     let waiting;
-    if (oldIds.length > 0 && !oldIds.some(present)) {
+    const continuing = !(oldIds.length > 0 && !oldIds.some(present));
+    if (!continuing) {
       // An app popup keeps saying so while it waits.
       const appPopups = new Set((stored.appPopups ?? []).map(Number));
       waiting = Object.fromEntries(
         Object.entries(stored.windows).map(([id, info]) => [id, { ...info, appPopup: appPopups.has(Number(id)) }]),
       );
     } else if (stored.restoring) {
-      // Put the waiting windows back on their workspaces, and match only
-      // windows tide hasn't seen.
-      state = structuredClone(stored);
-      for (const [id, { appPopup, ...info }] of Object.entries(stored.restoring)) {
-        // A waiting window keeps its workspace from going (§6.1), but one
-        // from a state that lost it goes home.
-        const n = Object.hasOwn(state.workspaces, info.ws) ? info.ws : ws.home(state);
-        state.windows[id] = { ...info, ws: n };
-        state.workspaces[n].windows.push(Number(id));
-      }
       waiting = stored.restoring;
       candidates = all.filter((w) => !(w.id in stored.windows));
     } else {
@@ -784,7 +774,37 @@ export class Tide {
     // once this browser session has had one, you closing them all, when
     // nothing waits.
     if (renames.size === 0 && !stored.restoring && all.length === 0 && this.seenWindow) return none;
-    state = ws.renameWindows(state, renames);
+    let state;
+    if (continuing) {
+      // Put only the matched waiting windows back on their workspaces so an
+      // unmatched waiting window's old ID can't collide with a newly restored
+      // window's ID, and use a placeholder if a live window already holds
+      // the matched window's old ID.
+      state = structuredClone(stored);
+      const effectiveRenames = new Map();
+      let seq = 0;
+      for (const [id, { appPopup, ...info }] of Object.entries(stored.restoring)) {
+        const from = Number(id);
+        if (!renames.has(from)) continue;
+        const to = renames.get(from);
+        // A waiting window keeps its workspace from going (§6.1), but one
+        // from a state that lost it goes home.
+        const n = Object.hasOwn(state.workspaces, info.ws) ? info.ws : ws.home(state);
+        let src = from;
+        if (src in state.windows || effectiveRenames.has(src)) {
+          do {
+            seq++;
+          } while (-seq in state.windows || effectiveRenames.has(-seq));
+          src = -seq;
+        }
+        state.windows[src] = { ...info, ws: n };
+        state.workspaces[n].windows.push(src);
+        effectiveRenames.set(src, to);
+      }
+      state = ws.renameWindows(state, effectiveRenames);
+    } else {
+      state = ws.renameWindows(stored, renames);
+    }
     state.appPopups = [
       ...(stored.appPopups ?? []).filter((id) => present(Number(id))),
       ...[...renames].filter(([from]) => waiting[from].appPopup).map(([, to]) => to),
@@ -872,7 +892,11 @@ export class Tide {
         delete info.place;
         delete info.tiled;
         if (d) {
-          await update(id, floatBounds(d.workArea, info.opened));
+          try {
+            await update(id, floatBounds(d.workArea, info.opened));
+          } catch (e) {
+            console.warn(`tide: couldn't place floating window ${id}:`, e?.message ?? e);
+          }
           continue;
         }
       }
@@ -886,7 +910,11 @@ export class Tide {
       const height = Math.min(w.height, t.height);
       const left = Math.min(Math.max(t.left + (w.left - from.left), t.left), t.left + t.width - width);
       const top = Math.min(Math.max(t.top + (w.top - from.top), t.top), t.top + t.height - height);
-      await update(id, { left, top, width, height });
+      try {
+        await update(id, { left, top, width, height });
+      } catch (e) {
+        console.warn(`tide: couldn't move floating window ${id}:`, e?.message ?? e);
+      }
     }
   }
 
@@ -1100,7 +1128,12 @@ export class Tide {
       delete s.dashboard;
       delete s.dashboardFor;
       delete s.moving;
-      await this.api.windows.remove(id);
+      try {
+        await this.api.windows.remove(id);
+      } catch (e) {
+        // The dashboard window may already have closed before the toggle ran.
+        console.debug(`tide: dashboard window ${id} was already gone:`, e?.message ?? e);
+      }
       if (was === how) return null;
     }
     const d = this.displays.find((x) => x.id === display) ?? this.displays[0];
@@ -1241,10 +1274,22 @@ export class Tide {
         s.homes[display.id] = w.id;
       } else if (!empty && home !== undefined) {
         delete s.homes[display.id];
-        await this.api.windows.remove(home);
+        try {
+          await this.api.windows.remove(home);
+        } catch (e) {
+          // The home window may already have closed.
+          console.debug(`tide: home window ${home} was already gone:`, e?.message ?? e);
+        }
       } else if (empty && home !== undefined) {
         s.homeShownFor[display.id] = n;
-        if (wantFocus && this.switchedTo !== undefined) await this.api.windows.update(home, { focused: true });
+        if (wantFocus && this.switchedTo !== undefined) {
+          try {
+            await this.api.windows.update(home, { focused: true });
+          } catch (e) {
+            console.warn(`tide: couldn't focus home window ${home}:`, e?.message ?? e);
+            delete s.homes[display.id];
+          }
+        }
       }
     }
     this.switchedTo = undefined;
@@ -1325,7 +1370,13 @@ export class Tide {
       await Promise.all(ids.map(async (id, i) => {
         const b = boxes[i];
         const was = this.windows.get(id);
-        const w = await update(id, { left: b.x, top: b.y, width: b.w, height: b.h });
+        let w;
+        try {
+          w = await update(id, { left: b.x, top: b.y, width: b.w, height: b.h });
+        } catch (e) {
+          console.warn(`tide: couldn't place window ${id}:`, e?.message ?? e);
+          return;
+        }
         // Where it ended up, which a minimum size can make differ from the
         // box, so that only your own resize reads as one.
         const info = this.state.windows[id];
@@ -1362,8 +1413,12 @@ export class Tide {
       if (w) info.on = displayFor(w, this.displays);
     }
     if (focus !== null) {
-      await update(focus, { focused: true });
-      this.state = ws.focused(this.state, focus);
+      try {
+        await update(focus, { focused: true });
+        this.state = ws.focused(this.state, focus);
+      } catch (e) {
+        console.warn(`tide: couldn't focus window ${focus}:`, e?.message ?? e);
+      }
     }
     await this.homes(focus);
     await this.ask();

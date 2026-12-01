@@ -124,9 +124,15 @@ nav {
   align-items: center;
 }
 nav button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  flex: none;
   white-space: nowrap;
   min-width: 26px;
   height: 26px;
+  padding: 0 7px;
   border: 1px solid transparent;
   border-radius: 6px;
   background: none;
@@ -241,23 +247,24 @@ nav button:hover::after,
 .scopes button:hover::after {
   background: var(--hover);
 }
-nav button.occupied {
+nav button.occupied,
+nav button.urgent {
   background: var(--raised);
   color: var(--fg);
-}
-nav button.urgent {
-  background: var(--urgent);
-  color: var(--on-accent);
 }
 nav button.current {
   background: var(--accent);
   color: var(--on-accent);
 }
-nav button.current.urgent {
-  background: var(--accent);
-  color: var(--on-accent);
-  border-color: var(--urgent);
-  box-shadow: inset 0 0 0 1.5px var(--bg), 0 0 0 1px var(--urgent);
+nav button .urgent-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--urgent);
+  flex: none;
+}
+nav button.current .urgent-dot {
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25);
 }
 .layout {
   margin-left: 8px;

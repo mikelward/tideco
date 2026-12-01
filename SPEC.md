@@ -1169,8 +1169,9 @@ Instead:
   window *(unverified)*.
 - **The bar**, on the dashboard and the home page alike, is tide for
   Linux's: its wave logo, the workspaces in its style (current, occupied,
-  urgent, empty), the layout symbol, the workspace's name, keep awake's
-  cup (§11) and the clocks (§8.2).
+  empty, and an inline amber dot beside the name when urgent, lifting an
+  empty chip to the occupied fill), the layout symbol, the workspace's name,
+  keep awake's cup (§11) and the clocks (§8.2).
 - **The logo** is first on the left, as on tide for Linux's bar: tide for Linux's two waves
   in the accent blue, the icon 12px from the bar's edge and 8px from the
   first workspace. A tap on the dashboard's closes it, as its key does,

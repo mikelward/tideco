@@ -90,7 +90,13 @@ function renderBar() {
     const b = document.createElement("button");
     b.textContent = name;
     if (view.counts[name] > 0) b.classList.add("occupied");
-    if (view.urgent?.includes(name)) b.classList.add("urgent");
+    if (view.urgent?.includes(name)) {
+      b.classList.add("urgent");
+      const dot = document.createElement("span");
+      dot.className = "urgent-dot";
+      dot.setAttribute("aria-hidden", "true");
+      b.append(dot);
+    }
     if (here?.workspace === name) b.classList.add("current");
     b.addEventListener("click", () => send({ workspace: name }));
     nav.append(b);

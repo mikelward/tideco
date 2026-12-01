@@ -716,6 +716,63 @@ test("the bar lists the workspaces by name, and a click shows one", async () => 
   await page.close();
 });
 
+test("an urgent workspace keeps its chip fill and shows an inline amber dot", async () => {
+  const { page, errors } = await open("src/launcher.html?mode=dashboard");
+  await page.waitForSelector("#workspaces button");
+  const { view: saved } = await worker.evaluate(() => chrome.storage.local.get("view"));
+  try {
+    await worker.evaluate((v) => chrome.storage.local.set({ view: v }), {
+      ...saved,
+      focusedDisplay: "0",
+      bar: ["in", "re", "oc", "me", "work"],
+      counts: { in: 1, re: 1, oc: 0, me: 1, work: 1 },
+      urgent: ["oc", "me", "work"],
+      displays: { 0: { workspace: "work", mode: "tall" } },
+    });
+    await page.waitForSelector("#workspaces button.urgent .urgent-dot");
+    const info = await page.evaluate(() => {
+      const chip = (name) => [...document.querySelectorAll("#workspaces button")].find((b) => b.textContent === name);
+      const read = (name) => {
+        const b = chip(name);
+        const s = getComputedStyle(b);
+        const br = b.getBoundingClientRect();
+        const dot = b.querySelector(".urgent-dot");
+        const ds = dot ? getComputedStyle(dot) : null;
+        const dr = dot ? dot.getBoundingClientRect() : null;
+        const range = document.createRange();
+        range.selectNodeContents(b.firstChild);
+        const tr = range.getBoundingClientRect();
+        return {
+          bg: s.backgroundColor,
+          color: s.color,
+          fits: tr.left >= br.left && tr.right <= br.right && (!dr || (tr.right < dr.left && dr.right <= br.right)),
+          dot: ds ? { w: ds.width, h: ds.height, bg: ds.backgroundColor } : null,
+        };
+      };
+      const probe = document.createElement("span");
+      probe.style.background = "var(--urgent)";
+      probe.style.color = "var(--accent)";
+      document.body.append(probe);
+      const ps = getComputedStyle(probe);
+      const colors = { urgent: ps.backgroundColor, accent: ps.color };
+      probe.remove();
+      return { in: read("in"), oc: read("oc"), me: read("me"), work: read("work"), colors };
+    });
+    assert.equal(info.me.bg, info.in.bg, "occupied urgent chip keeps occupied fill");
+    assert.equal(info.oc.bg, info.in.bg, "empty urgent chip lifts to occupied fill");
+    assert.equal(info.work.bg, info.colors.accent, "current urgent chip keeps accent fill");
+    for (const name of ["oc", "me", "work"]) {
+      assert.deepEqual(info[name].dot, { w: "6px", h: "6px", bg: info.colors.urgent }, `${name} shows 6px amber dot`);
+      assert.equal(info[name].fits, true, `${name} fits its full name and dot inside the chip`);
+    }
+    assert.equal(info.in.dot, null, "non-urgent chip has no dot");
+    assert.deepEqual(errors, []);
+  } finally {
+    await worker.evaluate((v) => chrome.storage.local.set({ view: v }), saved);
+    await page.close();
+  }
+});
+
 // Every point of the bar's logo, chips and clocks, top to bottom, reaches
 // one of them: none lands on the bar between or around them.
 test("a click anywhere on the bar's logo, chips or clocks reaches one", async () => {

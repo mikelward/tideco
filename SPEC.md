@@ -1233,10 +1233,14 @@ Instead:
   The clocks are an item of their own, as on tide for Linux, so they can
   sit left or in the center. They were once one item with keep awake: a
   layout from then, which doesn't name them, keeps them where keep awake
-  is, shown or hidden with it. The center zone sits on the bar's true middle: the bar is
-  a grid of two equal sides and the center, so the center moves over only
-  when a side needs more than its half (`launcher.css`'s `.zone`). The
-  Bar page's **Layout** table lists the items by zone, Left, Center, then
+  is, shown or hidden with it. The center zone sits on the bar's true
+  middle: with an odd number of shown items the bar is a grid of two equal
+  sides and the center; with an even number the bar splits into two equal
+  halves so the first half ends at the middle and the second half starts
+  there, keeping centered workspaces pinned even as the workspace name
+  changes or is empty. Either way the center moves over only when a side
+  needs more than its half (`launcher.css`'s `.zone` and `.center-split`).
+  The Bar page's **Layout** table lists the items by zone, Left, Center, then
   Right, each with a Show box and ↑ and ↓, which move it, past its
   zone's end into the next (`barlayout.js`, after tide for Linux's
   `shell/lib/barlayout.mjs`). It's shared, and an open dashboard or home

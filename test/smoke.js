@@ -589,11 +589,86 @@ test("the Bar page's Layout centers the workspaces and hides the name, live", as
     const rows = settings.page.locator("#bar-layout tbody tr");
     assert.deepEqual(await rows.locator("td:first-child").allInnerTexts(), ["Logo", "Workspaces", "Workspace name", "Keep awake", "Clocks"]);
     await settings.page.getByRole("button", { name: "Move Workspaces down" }).click();
+    // Two shown center items (workspaces and title): workspaces stays right-
+    // aligned from the bar's middle regardless of how long (or empty) the title is.
+    await page.waitForFunction(() => document.getElementById("bar").classList.contains("center-split"));
+    const workspacesRight = () =>
+      page.evaluate(() => {
+        const nav = document.getElementById("workspaces").getBoundingClientRect();
+        const bar = document.getElementById("bar").getBoundingClientRect();
+        return { right: nav.right, mid: bar.left + bar.width / 2 };
+      });
+    const withShortTitle = await workspacesRight();
+    assert.ok(Math.abs(withShortTitle.mid - 4 - withShortTitle.right) <= 1, `workspaces (${withShortTitle.right}) should end 4px before bar middle (${withShortTitle.mid})`);
+    await page.evaluate(() => {
+      document.getElementById("title").textContent = "a much longer workspace title that would otherwise shift the center";
+    });
+    const withLongTitle = await workspacesRight();
+    assert.ok(Math.abs(withLongTitle.right - withShortTitle.right) <= 0.5, `workspaces shifted with long title: ${withShortTitle.right} -> ${withLongTitle.right}`);
+    await page.evaluate(() => {
+      document.getElementById("title").textContent = "";
+    });
+    const withEmptyTitle = await workspacesRight();
+    assert.ok(Math.abs(withEmptyTitle.right - withShortTitle.right) <= 0.5, `workspaces shifted with empty title: ${withShortTitle.right} -> ${withEmptyTitle.right}`);
+    // Even split on a narrow viewport: workspaces still clears keep awake.
+    await page.setViewportSize({ width: 560, height: 700 });
+    const [splitWsRight, splitCupLeft] = await page.evaluate(() => [
+      document.getElementById("workspaces").getBoundingClientRect().right,
+      document.getElementById("keep-awake").getBoundingClientRect().left,
+    ]);
+    assert.ok(splitWsRight <= splitCupLeft, `split workspaces (to ${splitWsRight}) run into keep awake (from ${splitCupLeft})`);
+    // Four centered items ([workspaces, title] in left half, [keep-awake, clocks]
+    // in right half): workspaces keeps its minimum width and clears the logo even
+    // on a narrow viewport with a long title.
+    await worker.evaluate(async () => {
+      const { settings: cur } = await chrome.storage.sync.get("settings");
+      await chrome.storage.sync.set({
+        settings: {
+          ...cur,
+          barLayout: [
+            { id: "logo", zone: "left", shown: true },
+            { id: "workspaces", zone: "center", shown: true },
+            { id: "title", zone: "center", shown: true },
+            { id: "icons", zone: "center", shown: true },
+            { id: "clocks", zone: "center", shown: true },
+          ],
+        },
+      });
+    });
+    await page.waitForFunction(() => document.getElementById("clocks").closest("[data-zone]")?.dataset.zone === "center");
+    await page.evaluate(() => {
+      document.getElementById("title").textContent = "a very long workspace title sharing the left half with workspaces";
+    });
+    const [logoRight, fourWsLeft] = await page.evaluate(() => [
+      document.getElementById("logo").getBoundingClientRect().right,
+      document.getElementById("workspaces").getBoundingClientRect().left,
+    ]);
+    assert.ok(logoRight <= fourWsLeft, `workspaces (from ${fourWsLeft}) ran into logo (to ${logoRight}) in 4-item split`);
+    // Restore the 2-item layout before continuing the interactive clicks below.
+    await worker.evaluate(async () => {
+      const { settings: cur } = await chrome.storage.sync.get("settings");
+      await chrome.storage.sync.set({
+        settings: {
+          ...cur,
+          barLayout: [
+            { id: "logo", zone: "left", shown: true },
+            { id: "workspaces", zone: "center", shown: true },
+            { id: "title", zone: "center", shown: true },
+            { id: "icons", zone: "right", shown: true },
+            { id: "clocks", zone: "right", shown: true },
+          ],
+        },
+      });
+    });
+    await page.waitForFunction(() => document.getElementById("clocks").closest("[data-zone]")?.dataset.zone === "right");
+    await page.setViewportSize({ width: 1280, height: 720 });
+
     await settings.page.getByRole("checkbox", { name: "Show Workspace name" }).uncheck();
     await settings.page.waitForFunction(async () => (await chrome.storage.sync.get("settings")).settings?.barLayout?.some((e) => e.id === "title" && !e.shown));
     assert.deepEqual(await rows.locator("td:nth-child(2)").allInnerTexts(), ["Left", "Center", "Center", "Right", "Right"]);
 
     await page.waitForFunction(() => document.getElementById("title").hidden);
+    assert.equal(await page.evaluate(() => document.getElementById("bar").classList.contains("center-split")), false);
     const middle = await page.evaluate(() => {
       const nav = document.getElementById("workspaces").getBoundingClientRect();
       const bar = document.getElementById("bar").getBoundingClientRect();

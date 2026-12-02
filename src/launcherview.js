@@ -339,24 +339,61 @@ const BAR_LAYOUT_KEY = "tide.barLayout";
 function arrangeBar(layout) {
   const bar = $("bar");
   if (!bar) return;
-  const zones = Object.fromEntries(
-    ZONES.map((z) => {
-      let el = bar.querySelector(`:scope > .zone[data-zone="${z}"]`);
-      if (!el) {
-        el = Object.assign(document.createElement("div"), { className: "zone" });
-        el.dataset.zone = z;
-        bar.append(el);
-      }
-      return [z, el];
-    }),
-  );
-  for (const { id, zone, hidden } of placement(layout)) {
+  const focused = bar.contains(document.activeElement) ? document.activeElement : null;
+  const items = placement(layout);
+  const els = new Map();
+  for (const { id, hidden } of items) {
     const el = $(id);
     if (!el) continue;
     el.hidden = hidden;
-    zones[zone].append(el);
+    els.set(id, el);
+  }
+  const shownCenter = items.filter((e) => e.zone === "center" && !e.hidden && els.has(e.id));
+  const split = shownCenter.length > 0 && shownCenter.length % 2 === 0;
+  const makeZone = (z, half) => {
+    const el = Object.assign(document.createElement("div"), { className: "zone" });
+    el.dataset.zone = z;
+    if (half) el.dataset.half = half;
+    return el;
+  };
+  const left = makeZone("left");
+  const right = makeZone("right");
+  bar.replaceChildren();
+  bar.classList.toggle("center-split", split);
+  if (split) {
+    const mid = shownCenter.length / 2;
+    const centerLeft = makeZone("center", "left");
+    const centerRight = makeZone("center", "right");
+    let seen = 0;
+    for (const { id, zone, hidden } of items) {
+      const el = els.get(id);
+      if (!el) continue;
+      if (zone === "left") left.append(el);
+      else if (zone === "right") right.append(el);
+      else {
+        const target = seen < mid ? centerLeft : centerRight;
+        if (!hidden) seen++;
+        target.append(el);
+      }
+    }
+    const leftHalf = Object.assign(document.createElement("div"), { className: "bar-half" });
+    leftHalf.dataset.half = "left";
+    leftHalf.append(left, centerLeft);
+    const rightHalf = Object.assign(document.createElement("div"), { className: "bar-half" });
+    rightHalf.dataset.half = "right";
+    rightHalf.append(centerRight, right);
+    bar.append(leftHalf, rightHalf);
+  } else {
+    const center = makeZone("center");
+    const zones = { left, center, right };
+    for (const { id, zone } of items) {
+      const el = els.get(id);
+      if (el) zones[zone].append(el);
+    }
+    bar.append(left, center, right);
   }
   bar.classList.add("zoned");
+  if (focused && bar.contains(focused)) focused.focus();
 }
 function keepBarLayout(layout) {
   try {

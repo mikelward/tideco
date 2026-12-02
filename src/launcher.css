@@ -73,6 +73,18 @@ body {
   grid-template-columns: 1fr minmax(0, auto) 1fr;
   column-gap: 8px;
 }
+/* With an even number of shown center items, split the bar into two equal
+   halves so the first n/2 right-align to the bar's middle and the second
+   n/2 left-align from it; either half grows past 50% only when its
+   non-shrinking items need the room. */
+.bar.zoned.center-split {
+  grid-template-columns: 1fr 1fr;
+}
+.bar-half {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 /* A side is never narrower than its items (a title among them can still
    shrink), so a crowded side moves the center over rather than running
    into it. */
@@ -83,6 +95,33 @@ body {
 .zone[data-zone="center"] {
   justify-content: center;
   min-width: 0;
+}
+.bar-half > .zone[data-zone="center"] {
+  min-width: auto;
+}
+.bar-half > .zone[data-zone="center"]:has(> #title:not([hidden])) {
+  flex: 1 1 auto;
+}
+.bar-half > .zone[data-zone="center"] > #title {
+  width: 0;
+  flex: 1 1 0;
+  max-width: max-content;
+}
+.bar-half > .zone[data-zone="center"] > :not(#title) {
+  flex-shrink: 0;
+}
+.bar-half > .zone:not(:has(> :not([hidden]):not(#title:empty))) {
+  display: none;
+}
+.bar-half[data-half="left"] > .zone[data-zone="center"] {
+  margin-left: auto;
+  justify-content: flex-end;
+}
+.bar-half[data-half="right"] > .zone[data-zone="center"] {
+  justify-content: flex-start;
+}
+.bar-half[data-half="right"] > .zone[data-zone="right"] {
+  margin-left: auto;
 }
 .zone[data-zone="right"] {
   justify-content: flex-end;

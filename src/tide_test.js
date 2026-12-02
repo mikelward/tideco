@@ -2888,6 +2888,83 @@ test("multi-event restart preserves stack order when multiple waiting windows re
   assert.deepEqual(t2.state.workspaces.in.windows, [200, 300], "stored stack order [20, 30] must be preserved as [200, 300]");
 });
 
+test("renameWorkspace renames standing and ad-hoc workspaces, carries over workspaceSettings, and refuses collisions", async () => {
+  const { chrome, tide } = await setup([HD], [on(HD, 1, { focused: true }), on(HD, 2)], {
+    standing: ["in", "re", "oc", "me"],
+    workspaceSettings: { re: { askForName: true, pinnedApps: ["app-chat"] } },
+  });
+  await tide.command("send-2"); // window 1 -> re
+  await tide.workspace("docs"); // ad-hoc workspace
+  chrome.open(on(HD, 30, { focused: true }));
+  await tide.event();
 
+  // Rename standing workspace "re" -> "code": updates standing, workspaceSettings, and live window 1.
+  const r1 = await tide.renameWorkspace("re", "code");
+  assert.deepEqual(r1, { ok: true, from: "re", to: "code" });
+  assert.deepEqual(chrome.syncStore.settings.standing, ["in", "code", "oc", "me"]);
+  assert.deepEqual(chrome.syncStore.settings.workspaceSettings, { code: { askForName: true, pinnedApps: ["app-chat"] } });
+  assert.equal(tide.state.windows[1].ws, "code");
+  assert.deepEqual(chrome.store.view.bar, ["in", "code", "oc", "me", "docs"]);
 
+  // Rename ad-hoc workspace "docs" -> "notes": updates live current workspace & badge without touching standing.
+  const r2 = await tide.renameWorkspace("docs", "notes");
+  assert.deepEqual(r2, { ok: true, from: "docs", to: "notes" });
+  assert.equal(tide.state.current, "notes");
+  assert.equal(tide.state.windows[30].ws, "notes");
+  assert.equal(chrome.badge, "note");
+  assert.deepEqual(chrome.syncStore.settings.standing, ["in", "code", "oc", "me"]);
 
+  // Case-only rename on standing workspace "code" -> "Code".
+  const r3 = await tide.renameWorkspace("code", "Code");
+  assert.deepEqual(r3, { ok: true, from: "code", to: "Code" });
+  assert.deepEqual(chrome.syncStore.settings.standing, ["in", "Code", "oc", "me"]);
+  assert.deepEqual(chrome.syncStore.settings.workspaceSettings, { Code: { askForName: true, pinnedApps: ["app-chat"] } });
+  assert.equal(tide.state.windows[1].ws, "Code");
+
+  // Renaming standing workspace onto an existing live ad-hoc workspace is refused.
+  const clash = await tide.renameWorkspace("Code", "NOTES");
+  assert.match(clash.error, /notes already exists/);
+  assert.deepEqual(chrome.syncStore.settings.standing, ["in", "Code", "oc", "me"]);
+});
+
+test("renameWorkspace retargets pending pinned-app reopens and logs storage failures", async () => {
+  const { chrome, tide } = await setup([HD], [
+    on(HD, 1, { focused: true, url: "https://chat.google.com/" }),
+    on(HD, 2, { url: "https://example.com/" }),
+  ], {
+    standing: ["in", "re", "oc", "me"],
+    workspaceSettings: { in: { pinnedApps: ["app-chat"] } },
+  });
+  const queued = [];
+  tide.later = (fn) => queued.push(fn);
+
+  // Close pinned Chat on `in`, then rename `in` -> `home` before the reopen timer fires.
+  chrome.wins = chrome.wins.filter((w) => w.id !== 1);
+  await tide.event();
+  assert.equal(queued.length, 1);
+  const res = await tide.renameWorkspace("in", "home");
+  assert.deepEqual(res, { ok: true, from: "in", to: "home" });
+
+  // Fire the queued reopen callback: Chat reopens on `home`.
+  queued[0]();
+  await tide.queue;
+  const reopened = Object.values(tide.state.windows).find((info) => info.app === "app-chat");
+  assert.equal(reopened?.ws, "home");
+
+  // Storage failure during rename logs context and returns {error}.
+  const origSet = chrome.storage.sync.set.bind(chrome.storage.sync);
+  const logged = [];
+  const origError = console.error;
+  console.error = (...args) => logged.push(args.join(" "));
+  chrome.storage.sync.set = async () => {
+    throw new Error("QUOTA_BYTES quota exceeded");
+  };
+  try {
+    const failed = await tide.renameWorkspace("home", "desk");
+    assert.match(failed.error, /QUOTA_BYTES/);
+    assert.ok(logged.some((line) => line.includes("couldn't save renamed workspace home → desk")));
+  } finally {
+    chrome.storage.sync.set = origSet;
+    console.error = origError;
+  }
+});

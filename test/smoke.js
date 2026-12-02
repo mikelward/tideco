@@ -285,7 +285,7 @@ test("a save from the form keeps the standing workspaces and home's apps", async
   const { page, errors } = await open("src/options.html#workspaces");
   await page.waitForSelector("#home-apps input");
   await page.waitForFunction(() => /"app-meet"/.test(document.getElementById("json")?.value ?? ""));
-  assert.deepEqual(await page.locator("#standing tbody input").evaluateAll((l) => l.map((i) => i.value)), ["mail", "code"]);
+  assert.deepEqual(await page.locator("#standing tbody .standing-name").allInnerTexts(), ["mail", "code"]);
   assert.deepEqual(await page.locator("#home-apps input:checked").evaluateAll((l) => l.map((i) => i.dataset.command)), ["app-meet"]);
   await turnTo(page, "dim");
   await page.locator("#dim-strength").fill("30");
@@ -303,7 +303,7 @@ test("a save from the form keeps the standing workspaces and home's apps", async
 test("the standing workspaces and home's apps are edited, saved and kept", async () => {
   const { page, errors } = await open("src/options.html#workspaces");
   await page.waitForSelector("#home-apps input");
-  const names = () => page.locator("#standing tbody input").evaluateAll((l) => l.map((i) => i.value));
+  const names = () => page.locator("#standing tbody .standing-name").allInnerTexts();
   const homeMark = () => page.locator("#standing tbody tr").evaluateAll((l) => l.map((tr) => tr.cells[1].textContent));
   const stored = async () => (await worker.evaluate(() => chrome.storage.sync.get("settings"))).settings;
   assert.deepEqual(await names(), ["in", "re", "oc", "me"]);
@@ -319,9 +319,10 @@ test("the standing workspaces and home's apps are edited, saved and kept", async
   await row(1).getByRole("button", { name: "Move up" }).click();
   await page.waitForFunction(async () => (await chrome.storage.sync.get("settings")).settings?.standing?.[0] === "re");
   assert.deepEqual(await homeMark(), ["home", "", "", "", ""]);
-  // Edited in place, and taken out.
+  // Renamed via its edit pencil, and taken out.
+  await row(2).getByRole("button", { name: "Rename oc" }).click();
   await row(2).locator("input").fill("code");
-  await row(2).locator("input").dispatchEvent("change");
+  await row(2).locator("input").press("Enter");
   await page.waitForFunction(async () => (await chrome.storage.sync.get("settings")).settings?.standing?.includes("code"));
   await row(3).getByRole("button", { name: "Remove" }).click();
   await page.waitForFunction(async () => (await chrome.storage.sync.get("settings")).settings?.standing?.length === 4);
@@ -356,7 +357,7 @@ test("the standing workspaces and home's apps are edited, saved and kept", async
 test("a standing workspace listed twice is refused, saying why, and isn't saved", async () => {
   const { page, errors } = await open("src/options.html#workspaces");
   await page.waitForSelector("#home-apps input");
-  const names = () => page.locator("#standing tbody input").evaluateAll((l) => l.map((i) => i.value));
+  const names = () => page.locator("#standing tbody .standing-name").allInnerTexts();
   const stored = async () => (await worker.evaluate(() => chrome.storage.sync.get("settings"))).settings?.standing;
   // Added: refused, and not left in the list.
   await page.locator("#standing-name").fill("RE");
@@ -365,21 +366,22 @@ test("a standing workspace listed twice is refused, saying why, and isn't saved"
   assert.equal(await page.locator("#errors").innerText(), 'standing: workspace 5, "RE", is listed already');
   assert.deepEqual(await names(), ["in", "re", "oc", "me"]);
   assert.equal(await page.locator("#standing-name").inputValue(), "RE", "kept to fix");
-  // Edited: marked as you type, refused on change.
-  const field = page.locator("#standing tbody tr").nth(3).locator("input");
+  // Renamed via its pencil: marked as you type, refused on Enter, Esc cancels.
+  const row3 = page.locator("#standing tbody tr").nth(3);
+  await row3.getByRole("button", { name: "Rename me" }).click();
+  const field = row3.locator("input");
   await field.fill("In");
   assert.equal(await field.getAttribute("aria-invalid"), "true");
   assert.equal(await field.getAttribute("title"), 'workspace 4, "In", is listed already');
-  await field.dispatchEvent("change");
+  await field.press("Enter");
   await page.waitForFunction(() => /workspace 4, "In", is listed already/.test(document.getElementById("errors").innerText));
   await field.fill('say "hi"');
-  await field.dispatchEvent("change");
+  await field.press("Enter");
   await page.waitForFunction(() => /can't have quotes/.test(document.getElementById("errors").innerText));
   assert.equal(await stored(), undefined, "nothing saved");
-  await field.fill("me");
-  await field.dispatchEvent("change");
+  await field.press("Escape");
   await page.waitForFunction(() => document.getElementById("errors").hidden);
-  assert.equal(await field.getAttribute("aria-invalid"), "false");
+  assert.deepEqual(await names(), ["in", "re", "oc", "me"]);
   // Taking out the last one is refused and put back.
   for (let left = 4; left > 1; left--) {
     await page.locator("#standing tbody tr").first().getByRole("button", { name: "Remove" }).click();
@@ -414,6 +416,12 @@ test("each standing workspace's asking and pinned apps are edited, saved and kep
   await page.getByLabel("New windows on re ask for a workspace").uncheck();
   await page.waitForFunction(async () => (await chrome.storage.sync.get("settings")).settings?.workspaceSettings?.re?.askForName === false);
   assert.deepEqual(await stored(), { in: { pinnedApps: ["app-chat", "app-calendar"], askForName: true }, re: { askForName: false } });
+  // Renaming a standing workspace carries its workspaceSettings over to the new name.
+  await page.locator("#standing tbody tr").nth(0).getByRole("button", { name: "Rename in" }).click();
+  await page.locator("#standing tbody tr").nth(0).locator("input").fill("home");
+  await page.locator("#standing tbody tr").nth(0).locator("input").press("Enter");
+  await page.waitForSelector('#workspace-settings fieldset[data-name="home"]');
+  assert.deepEqual(await stored(), { home: { pinnedApps: ["app-chat", "app-calendar"], askForName: true }, re: { askForName: false } });
   // A standing workspace added gets its own boxes.
   await page.locator("#standing-name").fill("docs");
   await page.locator("#standing-name").press("Enter");
@@ -422,10 +430,48 @@ test("each standing workspace's asking and pinned apps are edited, saved and kep
   await page.reload();
   await page.waitForSelector("#workspace-settings fieldset");
   assert.deepEqual(await asks(), [true, false, false, false, false]);
-  assert.deepEqual(await page.locator('#workspace-settings fieldset[data-name="in"] .pinned input:checked').evaluateAll((l) => l.map((i) => i.dataset.command)), ["app-chat", "app-calendar"]);
+  assert.deepEqual(await page.locator('#workspace-settings fieldset[data-name="home"] .pinned input:checked').evaluateAll((l) => l.map((i) => i.dataset.command)), ["app-chat", "app-calendar"]);
+  // Rename home back to in so the live Chromium window returns to in for later tests.
+  await page.locator("#standing tbody tr").nth(0).getByRole("button", { name: "Rename home" }).click();
+  await page.locator("#standing tbody tr").nth(0).locator("input").fill("in");
+  await page.locator("#standing tbody tr").nth(0).locator("input").press("Enter");
+  await page.waitForSelector('#workspace-settings fieldset[data-name="in"]');
   assert.deepEqual(errors, []);
   assert.equal(await page.locator("#errors").isHidden(), true, await page.locator("#errors").innerText());
   await worker.evaluate(() => chrome.storage.sync.remove("settings"));
+  await page.close();
+});
+
+test("Rename workspace in the launcher renames the current workspace inline and refuses collisions", async () => {
+  await worker.evaluate(() => chrome.storage.sync.remove("settings"));
+  const { page, errors } = await open("src/launcher.html?mode=dashboard&scope=workspaces");
+  await page.evaluate(() => (window.close = () => {}));
+  await page.waitForSelector("#workspaces button");
+  // Switch to an ad-hoc workspace first so we test live rename without altering defaults.
+  await page.locator("#query").fill("scratch");
+  await page.locator("#query").press("Enter");
+  await page.waitForFunction(() => document.querySelector("#workspaces button.current")?.textContent === "scratch");
+
+  // Run Rename workspace from Launch search.
+  await page.locator('.scopes button[data-scope="launch"]').click();
+  await page.locator("#query").fill("rename workspace");
+  await page.waitForFunction(() => document.querySelector("#results li .title")?.textContent === "Rename workspace");
+  await page.locator("#query").press("Enter");
+  assert.equal(await page.locator("#query").inputValue(), "scratch");
+  assert.equal(await page.locator("#keys").innerText(), "Enter to rename · Esc to cancel");
+
+  // Colliding name is refused.
+  await page.locator("#query").fill("RE");
+  await page.waitForFunction(() => document.querySelector('#results li[aria-disabled="true"] .kind')?.textContent === "re already exists");
+
+  // Valid new name renames the workspace and updates the bar.
+  await page.locator("#query").fill("notes");
+  await page.locator("#query").press("Enter");
+  await page.waitForFunction(() => document.querySelector("#workspaces button.current")?.textContent === "notes");
+  assert.deepEqual(errors, []);
+  // Switch back to home so later tests start clean.
+  await page.locator("#workspaces button", { hasText: /^in$/ }).click();
+  await page.waitForFunction(() => document.querySelector("#workspaces button.current")?.textContent === "in");
   await page.close();
 });
 
@@ -935,7 +981,7 @@ test("the Workspaces scope lists the workspaces, and Enter on a new name shows i
   await page.locator("#query").press("Tab");
   assert.equal(await page.locator('.scopes [aria-selected="true"]').innerText(), "Actions");
   const acts = await page.locator("#results .title").allInnerTexts();
-  assert.deepEqual(acts.slice(0, 4), ["Keep awake", "Dim inactive windows", "Report a bug", "Reload tide"]);
+  assert.deepEqual(acts.slice(0, 5), ["Keep awake", "Rename workspace", "Dim inactive windows", "Report a bug", "Reload tide"]);
   assert.ok(acts.length > 20, `every command too, not the best eight: ${acts.length}`);
   await page.locator("#query").press("Tab");
   assert.equal(await page.locator('.scopes [aria-selected="true"]').innerText(), "Launch");

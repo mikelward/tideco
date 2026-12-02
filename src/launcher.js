@@ -131,12 +131,16 @@ export function settingsSections({ tiling = true, linux = false } = {}) {
 }
 
 // The Actions scope's own rows (§9.4), before the commands: keep awake,
-// saying whether it's on; on chromeOS the dim, on, off, or to allow;
-// reporting a bug (§14.7); and reloading tide. chromeOS gives extensions no lock, log out or shut down.
-// `keepAwake` is whether it's on, `dim` null off chromeOS, else
-// {granted, on}, and `key` names a command's key.
-export function actions({ keepAwake = false, dim = null, key = () => "" } = {}) {
+// saying whether it's on; on chromeOS renaming the current workspace and
+// dimming inactive windows; reporting a bug (§14.7); and reloading tide.
+// chromeOS gives extensions no lock, log out or shut down. `keepAwake` is
+// whether it's on, `dim` null off chromeOS, else {granted, on}, `workspace`
+// the current workspace's name on chromeOS, and `key` names a command's key.
+export function actions({ keepAwake = false, dim = null, workspace = "", key = () => "" } = {}) {
   const out = [{ kind: "action", title: "Keep awake", detail: keepAwake ? "on" : "off", key: key("keep-awake"), command: "keep-awake" }];
+  if (workspace) {
+    out.push({ kind: "action", title: "Rename workspace", detail: `currently ${workspace}`, act: "rename-workspace" });
+  }
   if (dim) {
     const on = dim.granted && dim.on;
     out.push({ kind: "action", title: "Dim inactive windows", detail: on ? "on" : dim.granted ? "off" : "off · Chrome asks first", act: "dim", on });
@@ -222,6 +226,20 @@ export function workspaceRows({ bar = [], counts = {}, made = bar, current = nul
     out.push({ kind: "workspace", title: name, detail: name === home ? `home · ${what}` : what, workspace: name });
   }
   return out;
+}
+
+// The single row shown while renaming workspace `from` (§6.1, §9.4):
+// validates `query`, allowing a case-only change and refusing another
+// workspace's name ignoring case. Returns {kind: "rename", title, detail,
+// workspace} or {kind: "refused", title, detail}.
+export function renameRow({ bar = [], from = "", query = "" }) {
+  const typed = query.trim();
+  const checked = checkName(typed);
+  if (checked.error) return { kind: "refused", title: typed || from, detail: checked.error };
+  const clash = bar.find((n) => !sameName(n, from) && sameName(n, checked.name));
+  if (clash !== undefined) return { kind: "refused", title: checked.name, detail: `${clash} already exists` };
+  if (checked.name === from) return { kind: "rename", title: checked.name, detail: "unchanged", workspace: checked.name, unchanged: true };
+  return { kind: "rename", title: checked.name, detail: `rename ${from}`, workspace: checked.name };
 }
 
 // The Attention scope's rows (§10.3), as tide for Linux's switcher lists
@@ -365,7 +383,8 @@ export function items({ tabs = [], apps = [], sections = [], actions = [], comma
 // keys that work there, as tide's switcher footer does (SPEC.md §9.4).
 // Without tab access the Tabs scope is one row, so there's nothing to choose.
 // Search+Shift+W's prompt (`move`) keeps to Workspaces, so Tab does nothing.
-export function footerKeys(scope, { home, tabsAllowed, move = false, scopes = SCOPE_ORDER }) {
+export function footerKeys(scope, { home, tabsAllowed, move = false, renaming = false, scopes = SCOPE_ORDER }) {
+  if (renaming) return [["Enter", "rename"], ["Esc", "cancel"]];
   const tabs = scope === "tabs";
   const enter = scope === "workspaces" ? (move ? "move the window there" : "go there")
     : scope === "attention" ? "go there"

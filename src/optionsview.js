@@ -248,35 +248,139 @@ function modeRow(mode, o) {
 
 // The standing workspaces (§6.1), in order, the first being home. A move,
 // removal or addition that can't be saved is put back, so the list shows
-// what's saved; a name being edited stays as typed until it's fixed.
+// what's saved; a name edited through its pencil stays open until it's
+// fixed or cancelled with Esc.
 const standingRows = $("standing").tBodies[0];
+let cancelStandingEdit = null;
+
+function showStandingLabel(tr, name) {
+  tr.dataset.name = name;
+  const cell = tr.cells[0];
+  const wrap = Object.assign(document.createElement("div"), { className: "standing-cell" });
+  const label = Object.assign(document.createElement("span"), { className: "standing-name", textContent: name });
+  const edit = Object.assign(document.createElement("button"), { type: "button", className: "edit-name", title: "Rename" });
+  edit.dataset.icon = "edit";
+  edit.setAttribute("aria-label", `Rename ${name}`);
+  edit.addEventListener("click", () => editStandingRow(tr));
+  wrap.append(label, edit);
+  cell.replaceChildren(wrap);
+}
+
+function editStandingRow(tr) {
+  cancelStandingEdit?.();
+  const oldName = tr.dataset.name;
+  const field = Object.assign(document.createElement("input"), {
+    value: oldName,
+    className: "name",
+    ariaLabel: `Rename ${oldName}`,
+    spellcheck: false,
+  });
+  let done = false;
+  let committing = false;
+
+  const markField = () => {
+    const list = [...standingRows.rows].map((r) => (r === tr ? field.value : r.dataset.name));
+    const idx = [...standingRows.rows].indexOf(tr);
+    const problem = idx >= 0 ? standingProblems(list)[idx] : "";
+    field.setAttribute("aria-invalid", String(problem !== ""));
+    field.title = problem;
+    return problem;
+  };
+
+  const cancel = ({ focus = false } = {}) => {
+    if (done) return;
+    done = true;
+    if (cancelStandingEdit === cancel) cancelStandingEdit = null;
+    showErrors([]);
+    if (tr.isConnected) {
+      showStandingLabel(tr, oldName);
+      if (focus) tr.querySelector(".edit-name")?.focus();
+    }
+  };
+  cancelStandingEdit = cancel;
+
+  const commit = async () => {
+    if (done || committing) return;
+    const raw = field.value.trim();
+    if (raw === oldName) {
+      cancel({ focus: true });
+      return;
+    }
+    const problem = markField();
+    if (problem) {
+      showErrors([`standing: ${problem}`]);
+      return;
+    }
+    committing = true;
+    let res;
+    try {
+      res = await chrome.runtime.sendMessage({ renameWorkspace: { from: oldName, to: raw } });
+    } catch (e) {
+      console.error("tide: couldn't rename workspace:", e);
+      res = { error: e?.message ?? String(e) };
+    } finally {
+      committing = false;
+    }
+    if (!res?.ok) {
+      const msg = res?.error ?? "couldn't rename workspace";
+      field.setAttribute("aria-invalid", "true");
+      field.title = msg;
+      showErrors([`standing: ${msg}`]);
+      return;
+    }
+    done = true;
+    if (cancelStandingEdit === cancel) cancelStandingEdit = null;
+    showErrors([]);
+    if (tr.isConnected) {
+      showStandingLabel(tr, res.to);
+      markStanding();
+    }
+    const shared = (await chrome.storage.sync.get(SETTINGS_KEY))[SETTINGS_KEY];
+    const fresh = resolve(shared).settings;
+    json.value = JSON.stringify(pick(fresh, SHARED), null, 2);
+    renderWorkspaceSettings(fresh);
+  };
+
+  field.addEventListener("input", markField);
+  field.addEventListener("change", commit);
+  field.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      commit();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      cancel({ focus: true });
+    }
+  });
+  field.addEventListener("blur", () => {
+    if (!done && !committing && field.value.trim() === oldName) cancel();
+  });
+
+  tr.cells[0].replaceChildren(field);
+  markField();
+  field.focus();
+  field.select();
+}
 
 function standingRow(name) {
   const tr = document.createElement("tr");
-  const field = input(name, { className: "name", ariaLabel: "Standing workspace's name", spellcheck: false });
-  field.addEventListener("input", markStanding);
+  const td = document.createElement("td");
   const home = Object.assign(document.createElement("td"), { className: "muted" });
   const order = orderCell(tr, standingRows, async (undo) => {
     if (!(await save())) undo();
     markStanding();
   });
-  const td = document.createElement("td");
-  td.append(field);
   tr.append(td, home, order);
+  showStandingLabel(tr, name);
   return tr;
 }
 
-const standingFields = () => [...standingRows.rows].map((tr) => tr.querySelector("input"));
+const standingNames = () => [...standingRows.rows].map((tr) => tr.dataset.name);
 
-// Marks the first as home, and each name that can't be one as you type,
-// with why as its tooltip; saving says why too, naming the setting.
+// Marks the first standing workspace as home.
 function markStanding() {
-  const fields = standingFields();
-  const problems = standingProblems(fields.map((f) => f.value));
-  fields.forEach((f, i) => {
-    f.closest("tr").cells[1].textContent = i === 0 ? "home" : "";
-    f.setAttribute("aria-invalid", String(problems[i] !== ""));
-    f.title = problems[i];
+  [...standingRows.rows].forEach((tr, i) => {
+    tr.cells[1].textContent = i === 0 ? "home" : "";
   });
 }
 
@@ -455,7 +559,7 @@ function fromForm() {
     const [share, count] = tr.querySelectorAll("input");
     return [tr.dataset.mode, { mfact: Number((num(share) / 100).toPrecision(12)), nmaster: num(count) }];
   }));
-  const standing = standingFields().map((f) => f.value.trim());
+  const standing = standingNames();
   return { clocks, ...hours, apps, dimStrength: Number((strength / 100).toPrecision(12)), barPosition: $("bar-position").value, barLayout: storedLayout(barLayout), ...barColors, watched: [...watchedSites], defaultMode, modes, standing, homeApps: [...homeApps], workspaceSettings, floating: floatRules.map((r) => ({ ...r })) };
 }
 
@@ -468,6 +572,7 @@ function toForm(settings) {
   barColors = { lightBarColor: settings.lightBarColor, darkBarColor: settings.darkBarColor };
   renderBarColors();
   watchedSites = [...settings.watched];
+  cancelStandingEdit = null;
   standingRows.replaceChildren(...settings.standing.map(standingRow));
   markStanding();
   renderHomeApps(settings);

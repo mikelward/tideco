@@ -306,6 +306,46 @@ export function withWorkspaceSetting(settings, name, field, value) {
   return { ...all, [key]: { ...all[key], [field]: value } };
 }
 
+// `workspaceSettings` with workspace `from`'s entry moved to `to` (matching
+// ignoring case), leaving null or a map without `from` unchanged.
+export function renameWorkspaceSetting(workspaceSettings, from, to) {
+  if (workspaceSettings === null || workspaceSettings === undefined) return workspaceSettings;
+  const keys = Object.keys(workspaceSettings);
+  const oldKey = keys.find((n) => sameName(n, from));
+  if (oldKey === undefined || oldKey === to) return workspaceSettings;
+  const out = {};
+  for (const k of keys) {
+    if (k === oldKey) out[to] = structuredClone(workspaceSettings[k]);
+    else if (!sameName(k, to)) out[k] = structuredClone(workspaceSettings[k]);
+  }
+  return out;
+}
+
+// Rename standing workspace `from` to `to` in storage.sync, carrying over any
+// workspaceSettings entry and keeping every other stored key as stored. Does
+// nothing if `from` isn't a standing workspace.
+export async function renameStanding(storage, from, to) {
+  const raw = (await storage.sync.get(SETTINGS_KEY))[SETTINGS_KEY];
+  if (raw !== undefined && (typeof raw !== "object" || raw === null || Array.isArray(raw))) {
+    throw new Error("settings must be an object");
+  }
+  const stored = raw ?? {};
+  const { settings, errors } = resolve(stored);
+  const bad = errors.find((e) => e.startsWith("standing: ") || e.startsWith("workspaceSettings: "));
+  if (bad) throw new Error(bad);
+  const idx = settings.standing.findIndex((n) => sameName(n, from));
+  if (idx < 0) return false;
+  const standing = settings.standing.map((n, i) => (i === idx ? to : n));
+  const next = { ...stored, standing };
+  const moved = renameWorkspaceSetting(settings.workspaceSettings, from, to);
+  if (moved !== settings.workspaceSettings) next.workspaceSettings = moved;
+  const check = resolve(next);
+  const nextBad = check.errors.find((e) => e.startsWith("standing: ") || e.startsWith("workspaceSettings: "));
+  if (nextBad) throw new Error(nextBad);
+  await storage.sync.set({ [SETTINGS_KEY]: next });
+  return true;
+}
+
 export const START_MODES = ["tile", "threecol", "twocol", "monocle"];
 
 // Objects merge key by key onto what's there (§13), as tide's do.

@@ -176,6 +176,16 @@ function handle(message, sender, respond) {
   const valid = (name) => typeof name === "string" && checkName(name).name === name;
   if (fromTide && valid(message?.workspace)) return done(tide.workspace(message.workspace));
   if (fromTide && valid(message?.moveTo)) return done(tide.moveTo(message.moveTo));
+  if (fromTide && typeof message?.renameWorkspace?.from === "string" && typeof message?.renameWorkspace?.to === "string") {
+    tide.renameWorkspace(message.renameWorkspace.from, message.renameWorkspace.to).then(
+      (res) => respond(res),
+      (e) => {
+        console.error("tide: couldn't rename workspace:", e);
+        respond({ error: e?.message ?? String(e) });
+      },
+    );
+    return true;
+  }
   // The overview and the launcher's Attention scope go to a window by its
   // ID (§6.5, §10.3).
   if (fromTide && Number.isInteger(message?.activate)) return done(tide.activateWindow(message.activate));

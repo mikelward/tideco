@@ -4,7 +4,7 @@
 // promise-returning calls are used.
 
 import { appOf, appOfUrl, DEFAULT_APPS, homeAppOf } from "./apps.js";
-import { DEFAULT_SETTINGS, load as loadSettings, workspaceSetting } from "./settings.js";
+import { DEFAULT_SETTINGS, load as loadSettings, renameStanding, renameWorkspaceSetting, workspaceSetting } from "./settings.js";
 import { overlay } from "./dim.js";
 import { ASK_PAGE, askBounds, askFloat, ASKED_KEY, coveringRule, floatBounds, floatedByOS, floatsBuiltIn, newlyCovered, ruleable, siteOf } from "./floating.js";
 import { Pictures } from "./pictures.js";
@@ -113,8 +113,10 @@ export class Tide {
     // presses so far, so a pause timer knows if another press came since.
     this.cycle = null;
     this.swapPresses = 0;
-    // When each pinned app came back on each workspace, by "ws\napp".
+    // When each pinned app came back on each workspace, by "ws\napp",
+    // and any pending reopen timers so a workspace rename retargets them.
     this.reopens = new Map();
+    this.pendingReopens = new Set();
     // The overview's pictures of windows (§6.5), on tide's clock.
     this.pictures = new Pictures(api, { now: () => this.now() });
   }
@@ -378,6 +380,46 @@ export class Tide {
       this.showWorkspace(this.focusedDisplay(), this.state.windows[id].ws);
       await this.apply(this.activate(id));
     }, `name prompt: move the window to ${name}`);
+  }
+
+  // Rename workspace `from` to `to` (§6.1, §13): keeps its place in bar
+  // order, its windows and its layout settings. When `from` is a standing
+  // workspace, updates `standing` and carries over its `workspaceSettings`
+  // entry in storage.sync too. Returns {ok: true, from, to} or {error}.
+  renameWorkspace(from, to) {
+    return this.run(async () => {
+      await this.sync();
+      this.restored();
+      const out = ws.renameWorkspace(this.state, from, to);
+      if (out.error) return { error: out.error };
+      if (out.from !== out.to) {
+        if (this.settings.standing.some((n) => ws.sameName(n, out.from))) {
+          try {
+            await renameStanding(this.api.storage, out.from, out.to);
+          } catch (e) {
+            console.error(`tide: couldn't save renamed workspace ${out.from} → ${out.to}:`, e);
+            return { error: e?.message ?? String(e) };
+          }
+          this.settings = {
+            ...this.settings,
+            standing: this.settings.standing.map((n) => (ws.sameName(n, out.from) ? out.to : n)),
+            workspaceSettings: renameWorkspaceSetting(this.settings.workspaceSettings, out.from, out.to),
+          };
+        }
+        this.state = out.state;
+        const movedReopens = new Map();
+        for (const [key, times] of this.reopens) {
+          const [n, cmd] = key.split("\n");
+          movedReopens.set(ws.sameName(n, out.from) ? `${out.to}\n${cmd}` : key, times);
+        }
+        this.reopens = movedReopens;
+        for (const pending of this.pendingReopens) {
+          if (ws.sameName(pending.n, out.from)) pending.n = out.to;
+        }
+        await this.apply();
+      }
+      return { ok: true, from: out.from, to: out.to };
+    }, `rename workspace ${from} → ${to}`);
   }
 
   // A key or a click means the browser has finished restoring (§14.2), so
@@ -692,7 +734,12 @@ export class Tide {
 
   // Reopen a pinned app's closed window shortly.
   reopenLater(c) {
-    this.later(() => this.reopen(c).catch((e) => console.error(`tide: couldn't reopen ${c.app} on ${c.n}:`, e)), REOPEN_DELAY);
+    const pending = { ...c };
+    this.pendingReopens.add(pending);
+    this.later(() => {
+      this.pendingReopens.delete(pending);
+      return this.reopen(pending).catch((e) => console.error(`tide: couldn't reopen ${pending.app} on ${pending.n}:`, e));
+    }, REOPEN_DELAY);
   }
 
   // A pinned app's window back on workspace `n` and `display`, as its app

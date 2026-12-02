@@ -103,6 +103,11 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: "22"
+          # No cache, explicitly: setup-node turns one on by itself when the
+          # checked-out package.json names a packageManager, and under
+          # pull_request_target that is the pull request's file, writing into
+          # main's cache scope.
+          package-manager-cache: false
       - run: make lint
       - run: make test
       - run: make check-tide-defaults TIDE=tide

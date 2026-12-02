@@ -1,30 +1,95 @@
 name: ci
 
+# Trusted publishing, per mikelward/lanes's README ("Trusted publishing"): the
+# required `lanes` status is posted by the lanes App, not by this workflow's
+# own check run, so a pull request cannot forge it.
+#
+# pull_request_target, not pull_request: the job definitions load from main,
+# so a pull request editing this file cannot rewrite them into a pass, and the
+# `lanes` environment (restricted to main) admits the jobs that read the App
+# credential. Two rules keep that safe: every job that reads the pull request
+# checks out its merge ref explicitly, and no job that runs its code names
+# `secrets.*` or declares an environment. Its token is read-only, and only a
+# push to main writes the caches.
 on:
   push:
     branches: ["main"]
-  pull_request:
-  # The weekly npm update batch opens its pull request with GITHUB_TOKEN,
-  # which starts no pull_request run, so it dispatches this one by name.
+  # `edited` re-runs on a retarget, which changes the diff without changing
+  # the head, so the `lanes` verdict follows the new base.
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited]
   workflow_dispatch:
     inputs:
       pr:
         description: Pull request number this run reports for.
 
-permissions:
-  contents: read
+permissions: {}
 
+# A pull request's newer push cancels its older run; an `edited` run never
+# cancels, since GitHub may start it after the run for a push that followed
+# the edit.
 concurrency:
   group: ci-${{ github.event.pull_request.number || inputs.pr || github.sha }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'push' && github.event.action != 'edited' }}
 
 jobs:
-  test:
+  # Posts a pending `lanes` status before anything else runs. No checkout: it
+  # reads nothing from the pull request.
+  init:
+    name: Initialize lanes status
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    environment: lanes
+    permissions: {}
+    steps:
+      - uses: mikelward/lanes@main
+        with:
+          mode: init
+          app-id: ${{ secrets.LANES_APP_ID }}
+          app-private-key: ${{ secrets.LANES_APP_PRIVATE_KEY }}
+
+  # Sorts the change into the code or docs lane (.github/lanes.conf). A
+  # docs-only pull request skips the tests.
+  classify:
+    name: Classify the diff
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      docs_only: ${{ steps.lane.outputs.docs_only }}
+      base_sha: ${{ steps.lane.outputs.base_sha }}
     steps:
       - uses: actions/checkout@v5
         with:
+          ref: ${{ (github.event.pull_request.number || inputs.pr) && format('refs/pull/{0}/merge', github.event.pull_request.number || inputs.pr) || '' }}
+          # A fork's merge ref is refused under pull_request_target without
+          # this. Safe here: see the header -- nothing that runs it holds a
+          # secret, a write token or a cache it can save.
+          allow-unsafe-pr-checkout: true
+          persist-credentials: false
+      - uses: mikelward/lanes@main
+        id: lane
+        with:
+          mode: classify
+          pr: ${{ github.event.pull_request.number || inputs.pr }}
+
+  test:
+    needs: classify
+    if: needs.classify.outputs.docs_only != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ (github.event.pull_request.number || inputs.pr) && format('refs/pull/{0}/merge', github.event.pull_request.number || inputs.pr) || '' }}
+          # A fork's merge ref is refused under pull_request_target without
+          # this. Safe here: see the header -- nothing that runs it holds a
+          # secret, a write token or a cache it can save.
+          allow-unsafe-pr-checkout: true
           persist-credentials: false
           # make zip versions from the commit count, so needs all of it.
           fetch-depth: 0
@@ -44,23 +109,35 @@ jobs:
 
   # Loads the extension in Chromium and opens its pages (SPEC.md §17).
   smoke:
+    needs: classify
+    if: needs.classify.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v5
         with:
+          ref: ${{ (github.event.pull_request.number || inputs.pr) && format('refs/pull/{0}/merge', github.event.pull_request.number || inputs.pr) || '' }}
+          # A fork's merge ref is refused under pull_request_target without
+          # this. Safe here: see the header -- nothing that runs it holds a
+          # secret, a write token or a cache it can save.
+          allow-unsafe-pr-checkout: true
           persist-credentials: false
+      # No `cache: npm`: it would save a cache from a pull request's run,
+      # which every later run, main's included, would then restore.
       - uses: actions/setup-node@v5
         with:
           node-version: "22"
-          cache: npm
+          package-manager-cache: false
       - run: npm ci
       # Chromium is ~150 MB, so it's cached per Playwright version; the
       # system libraries it needs come from apt each run, which can't be.
+      # Only a push to main saves it, so a pull request's run cannot poison it.
       - id: playwright
         run: echo "version=$(node -p "require('playwright/package.json').version")" >> "$GITHUB_OUTPUT"
       - id: browsers
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
@@ -68,4 +145,41 @@ jobs:
         run: npx playwright install --with-deps chromium
       - if: steps.browsers.outputs.cache-hit == 'true'
         run: npx playwright install-deps chromium
+      - if: github.event_name == 'push' && steps.browsers.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
       - run: make smoke
+
+  # Publishes the one status the ruleset requires, from the lanes App.
+  finalize:
+    name: Publish the lanes status
+    needs: [init, classify, test, smoke]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: lanes
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ (github.event.pull_request.number || inputs.pr) && format('refs/pull/{0}/merge', github.event.pull_request.number || inputs.pr) || '' }}
+          # A fork's merge ref is refused under pull_request_target without
+          # this. Safe here: see the header -- nothing that runs it holds a
+          # secret, a write token or a cache it can save.
+          allow-unsafe-pr-checkout: true
+          persist-credentials: false
+      - uses: mikelward/lanes@main
+        with:
+          mode: gate
+          pr: ${{ github.event.pull_request.number || inputs.pr }}
+          classify-result: ${{ needs.classify.result }}
+          base-sha: ${{ needs.classify.outputs.base_sha }}
+          results: >-
+            test=${{ needs.test.result }}
+            smoke=${{ needs.smoke.result }}
+          app-id: ${{ secrets.LANES_APP_ID }}
+          app-private-key: ${{ secrets.LANES_APP_PRIVATE_KEY }}

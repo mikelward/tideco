@@ -13,7 +13,7 @@ import { stepMonth } from "./calendar.js";
 import { renderClocks, renderDetail, today } from "./clockview.js";
 import { addDefaultSites, DISMISSED_KEY, extrasFor, isOn } from "./extras.js";
 import { KEEP_AWAKE_KEY, isOn as keepingAwake, words as awakeWords } from "./keepawake.js";
-import { actions, arrowStep, attentionRows, barAtBottom, BAR_SECTIONS, emptyText, footerKeys, footerText, items, limitFor, logoTapped, nextScope, opening, rank, SCOPE_ORDER, SECTION_KEY, settingsSections, workspaceRows } from "./launcher.js";
+import { actions, arrowStep, attentionRows, barAtBottom, BAR_SECTIONS, emptyText, footerKeys, footerText, items, limitFor, logoTapped, nextScope, opening, rank, renameRow, SCOPE_ORDER, SECTION_KEY, settingsSections, workspaceRows } from "./launcher.js";
 import { load as loadSettings, SETTINGS_KEY } from "./settings.js";
 import { platform, TABS, TILE } from "./platform.js";
 
@@ -29,6 +29,9 @@ const clocks = $("clocks");
 const detail = $("clock-detail");
 
 let scope = opened.scope;
+// Inline rename of the current workspace: holds its current name while open.
+let renaming = null;
+let renameError = "";
 // Tab titles and addresses need the tabs permission (§9.4); without it the
 // Tabs scope offers to allow it.
 let tabsAllowed = true;
@@ -147,11 +150,17 @@ async function refresh() {
     { name: "Browser window", command: "app-browser", key: keyOf("app-browser") },
     ...current.apps.map((a) => ({ name: a.name, url: a.url, command: a.command, key: keyOf(a.command) })),
   ];
+  const currentWorkspace = tiling ? (view?.displays?.[hereDisplay()]?.workspace ?? "") : "";
   all = items({
     tabs: tabsAllowed ? tabs : [],
     apps,
     sections: settingsSections({ tiling, linux: role === TABS }),
-    actions: actions({ keepAwake: awake, dim: tiling ? { granted: dimGranted, on: view?.dim === true } : null, key: keyOf }),
+    actions: actions({
+      keepAwake: awake,
+      dim: tiling ? { granted: dimGranted, on: view?.dim === true } : null,
+      workspace: currentWorkspace,
+      key: keyOf,
+    }),
     commands,
     workspaceOf: (w) => state?.windows?.[w]?.ws ?? null,
     ownOrigin: chrome.runtime.getURL(""),
@@ -164,13 +173,20 @@ async function refresh() {
 // What the field asks for in each scope; the workspaces' words are tide's
 // name prompt's.
 function placeholder() {
+  if (renaming !== null) return `Rename ${renaming} to`;
   if (scope === "attention") return "Go to a window that wants attention";
   if (scope !== "workspaces") return "Type to search";
   return move ? "Move this window to the workspace named" : "Go to the workspace named";
 }
 
 function update() {
-  if (scope === "workspaces") {
+  if (renaming !== null) {
+    shown = [
+      renameError
+        ? { kind: "refused", title: query.value.trim() || renaming, detail: renameError }
+        : renameRow({ bar: view?.bar, from: renaming, query: query.value }),
+    ];
+  } else if (scope === "workspaces") {
     const current = view?.displays?.[hereDisplay()]?.workspace ?? null;
     // Until you type, a new window's short name lists every workspace.
     const suggested = opened.name !== "" && query.value === opened.name;
@@ -181,11 +197,11 @@ function update() {
   } else shown = scope === "tabs" && !tabsAllowed ? [ALLOW_TABS] : rank(query.value, all, { scope, limit: limitFor(scope, query.value) });
   selected = Math.min(selected, Math.max(shown.length - 1, 0));
   for (const b of document.querySelectorAll(".scopes button")) {
-    b.setAttribute("aria-selected", String(b.dataset.scope === scope));
+    b.setAttribute("aria-selected", String(renaming === null && b.dataset.scope === scope));
     b.hidden = !scopes().includes(b.dataset.scope);
   }
   query.placeholder = placeholder();
-  $("keys").textContent = footerText(footerKeys(scope, { home, tabsAllowed, move, scopes: scopes() }));
+  $("keys").textContent = footerText(footerKeys(scope, { home, tabsAllowed, move, renaming: renaming !== null, scopes: scopes() }));
   results.replaceChildren();
   // An empty Attention scope says so, as a line nothing can choose.
   if (shown.length === 0 && scope === "attention") {
@@ -223,13 +239,60 @@ function update() {
 // The commands whose page is one of this page's scopes.
 const OWN_SCOPES = { "workspace-go": "workspaces", attention: "attention" };
 
+function startRename() {
+  const current = view?.displays?.[hereDisplay()]?.workspace ?? null;
+  if (!current) return;
+  renaming = current;
+  renameError = "";
+  query.value = current;
+  selected = 0;
+  update();
+  query.focus();
+  query.select();
+}
+
+async function finishRename(item) {
+  if (item.unchanged) {
+    renaming = null;
+    renameError = "";
+    if (home) {
+      query.value = "";
+      update();
+    } else window.close();
+    return;
+  }
+  const from = renaming;
+  let res;
+  try {
+    res = await chrome.runtime.sendMessage({ renameWorkspace: { from, to: item.workspace } });
+  } catch (e) {
+    console.error("tide: couldn't rename workspace:", e);
+    renameError = e?.message ?? String(e);
+    update();
+    return;
+  }
+  if (res?.error) {
+    renameError = res.error;
+    update();
+    return;
+  }
+  renaming = null;
+  renameError = "";
+  if (home) {
+    query.value = "";
+    update();
+  } else window.close();
+}
+
 // A workspace, new or not, shows; in Search+Shift+W's prompt the window
 // moves there first. A refused name is only there to say why. A window
 // wanting attention comes forward with its workspace, which clears its
 // mark (§10.3).
 function choose(item) {
   if (!item || item.kind === "refused") return;
-  if (item.kind === "allow") allowTabs();
+  if (item.kind === "rename") finishRename(item);
+  else if (item.kind === "allow") allowTabs();
+  else if (item.act === "rename-workspace") startRename();
   else if (item.act === "settings") openSettings(item.section);
   else if (item.act === "dim") toggleDim(item.on);
   else if (item.act === "reload") chrome.runtime.reload();
@@ -244,6 +307,8 @@ function choose(item) {
 }
 
 function setScope(s) {
+  renaming = null;
+  renameError = "";
   scope = s;
   selected = 0;
   update();
@@ -251,6 +316,7 @@ function setScope(s) {
 }
 
 query.addEventListener("input", () => {
+  renameError = "";
   selected = 0;
   update();
 });
@@ -264,9 +330,9 @@ query.addEventListener("keydown", (e) => {
     e.preventDefault();
     choose(shown[selected]);
   } else if (e.key === "Tab") {
-    // Tab steps through the scopes, Shift+Tab back.
+    // Tab steps through the scopes, Shift+Tab back, except mid-rename.
     e.preventDefault();
-    setScope(nextScope(scope, e.shiftKey ? -1 : 1, scopes()));
+    if (renaming === null) setScope(nextScope(scope, e.shiftKey ? -1 : 1, scopes()));
   }
 });
 // Esc anywhere on the page, not just in the search box: after a click on the
@@ -274,6 +340,14 @@ query.addEventListener("keydown", (e) => {
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   e.preventDefault();
+  if (renaming !== null) {
+    renaming = null;
+    renameError = "";
+    query.value = "";
+    update();
+    query.focus();
+    return;
+  }
   // A new window's prompt starts with its short name, which isn't typing
   // to clear: Esc leaves the window where it is at once (§6.1).
   if (query.value && query.value !== opened.name) {

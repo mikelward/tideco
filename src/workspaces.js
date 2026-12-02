@@ -190,6 +190,47 @@ export function setStanding(state, standing) {
   return tidy(s);
 }
 
+// Rename workspace `from` to `to`, keeping its place in bar order, its
+// windows, its layout settings and its history. `to` must be a valid name
+// and not held by another workspace, ignoring case (changing only case is
+// allowed). Returns {state, from, to} with the resolved existing name and
+// trimmed new name, or {error}.
+export function renameWorkspace(state, from, to) {
+  const current = lookup(state, from);
+  if (current === null) return { error: `no workspace named "${from}"` };
+  const checked = checkName(to);
+  if (checked.error) return { error: checked.error };
+  const next = checked.name;
+  const clash = lookup(state, next);
+  if (clash !== null && !sameName(clash, current)) return { error: `${clash} already exists` };
+  if (current === next) return { state, from: current, to: next };
+  const s = clone(state);
+  s.standing = s.standing.map((n) => (sameName(n, current) ? next : n));
+  s.made = s.made.map((n) => (n === current ? next : n));
+  if (Object.hasOwn(s.workspaces, current)) {
+    const entry = s.workspaces[current];
+    delete s.workspaces[current];
+    s.workspaces[next] = entry;
+  }
+  if (s.current === current) s.current = next;
+  s.recent = s.recent.map((n) => (n === current ? next : n));
+  for (const info of Object.values(s.windows)) {
+    if (info.ws === current) info.ws = next;
+  }
+  if (s.restoring) {
+    for (const info of Object.values(s.restoring)) {
+      if (info.ws === current) info.ws = next;
+    }
+  }
+  if (s.homeShownFor) {
+    for (const [d, n] of Object.entries(s.homeShownFor)) {
+      if (n === current) s.homeShownFor[d] = next;
+    }
+  }
+  if (s.shareUndo?.n === current) s.shareUndo.n = next;
+  return { state: s, from: current, to: next };
+}
+
 // The workspace showing on `displayId`, or null if there's no such display.
 // One workspace shows on every display at once, each display with its own
 // part of it: the workspace's windows that belong to that display (§6.1).

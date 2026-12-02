@@ -1389,12 +1389,15 @@ tabs and running tide for Chrome's commands.
   scrolls to and clears; an address's `#anchor` works too.
 - **Actions** lists, with nothing typed, every action and then every
   command, not just the best eight: **Keep awake**, saying whether it's
-  on; on chromeOS **Dim inactive windows**, on or off, which turns
-  dimming on or off, or, without its access, asks Chrome for it first;
-  **Report a bug** (§14.7); and **Reload tide**, which restarts the
-  extension. Keep awake's and Report a bug's commands are these actions,
-  so they aren't listed twice. A query in Launch finds actions
-  and commands too.
+  on; on chromeOS **Rename workspace**, which renames the current
+  workspace inline (pre-filled with its name, updating `standing` and
+  `workspaceSettings` too if it's standing, and refusing invalid names or
+  other workspaces' names ignoring case); on chromeOS **Dim inactive
+  windows**, on or off, which turns dimming on or off, or, without its
+  access, asks Chrome for it first; **Report a bug** (§14.7); and
+  **Reload tide**, which restarts the extension. Keep awake's and Report
+  a bug's commands are these actions, so they aren't listed twice. A
+  query in Launch finds actions and commands too.
 - **Workspaces** lists every workspace in bar order, the standing ones
   even before they're made, each under tide for Linux's switcher's words: "current"
   for the one showing where you are, else "not made yet", "empty", or how
@@ -1676,17 +1679,21 @@ Crostini runs kitty, the shell config and the terminal tools, so `conf` and
   **standing workspaces** (`standing`, §6.1) and **home's apps**
   (`homeApps`), both shared:
   - The standing workspaces are a list of names, in order, the first
-    marked "home", so moving another first makes it home. A name is edited
-    in place, the arrows move one and × takes it out. One typed in the
-    field at the foot ("Add a workspace, such as docs") is added at the
-    end with Enter.
-  - A name that can't be one, or one listed already, ignoring case, is
-    marked as you type, with why as its tooltip. Saving it is refused, and
-    the page says why, naming the setting, as for any other. So is taking
-    out the last one. A refused addition, move or removal is put back; a
-    refused edit stays as typed, to fix.
-  - An edited name is a new entry, not a renamed workspace: the old one
-    keeps its windows, as a name taken out does *(a guess)*.
+    marked "home", so moving another first makes it home. Each row has
+    an edit pencil to the right of its name that opens an inline field
+    to rename it; the arrows move one and × takes it out. One typed in
+    the field at the foot ("Add a workspace, such as docs") is added at
+    the end with Enter.
+  - A name that can't be one, or another workspace's name ignoring case,
+    is marked as you type, with why as its tooltip. Saving it is
+    refused, and the page says why, naming the setting, as for any
+    other. So is taking out the last one. A refused addition, move or
+    removal is put back; a refused rename stays open in the field to
+    fix, or Esc cancels it.
+  - Renaming a standing workspace renames the workspace in place: its
+    live windows, layout settings and `workspaceSettings` entry move to
+    the new name (changing only case is allowed), and colliding with
+    another standing or open ad-hoc workspace ignoring case is refused.
   - Home's apps are a box for each app key, called by its app's name
     (§9.1), or "App 3, off" for a key with none, which follows a name
     changed under Apps. A box ticked adds its key at the end of the list,
@@ -1696,9 +1703,9 @@ Crostini runs kitty, the shell config and the terminal tools, so `conf` and
     as home's apps have, saving `workspaceSettings` (§6.1), with a line
     saying a pinned app's window reopens if you close it. While it's
     unset every box is off, and a box changed saves only its own
-    workspace's setting. A standing workspace added or renamed gets its
-    own boxes; settings kept under a name taken out stay, for the JSON to
-    show.
+    workspace's setting. A standing workspace added gets its own boxes,
+    and one renamed keeps its boxes under the new name; settings kept
+    under a name taken out stay, for the JSON to show.
   The Floating page lists the float rules (§5.4) by site, as tide for
   Linux's does by class: arrows move one and × takes it out. A site typed
   at the foot ("meet.google.com", or any address on it) is added with

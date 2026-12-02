@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { actions, arrowStep, attentionRows, barAtBottom, iconOf, BAR_SECTIONS, emptyText, footerKeys, footerText, fuzzyScore, items, limitFor, logoTapped, nextScope, opening, rank, sectionToShow, settingsSections, SETTINGS_SECTIONS, TOP, workspaceRows } from "./launcher.js";
+import { actions, arrowStep, attentionRows, barAtBottom, iconOf, BAR_SECTIONS, emptyText, footerKeys, footerText, fuzzyScore, items, limitFor, logoTapped, nextScope, opening, rank, renameRow, sectionToShow, settingsSections, SETTINGS_SECTIONS, TOP, workspaceRows } from "./launcher.js";
 
 test("a fuzzy match needs every query letter in order", () => {
   assert.equal(fuzzyScore("cal", "Google Calendar") > 0, true);
@@ -397,4 +397,43 @@ test("a favicon Chrome won't load in tide's pages is left for the kind's icon", 
   assert.equal(iconOf(undefined), null);
   const [tab] = items({ tabs: [{ id: 1, windowId: 1, title: "Wallpaper", url: "chrome://personalization/", favIconUrl: "chrome://personalization/hub_icon_192.png" }] }).filter((i) => i.kind === "tab");
   assert.equal(tab?.icon ?? null, null, "the launcher's tab row");
+});
+
+test("Actions includes Rename workspace when on a workspace, and renameRow validates the new name", () => {
+  const list = actions({ workspace: "docs" });
+  const row = list.find((a) => a.act === "rename-workspace");
+  assert.deepEqual({ title: row?.title, detail: row?.detail }, { title: "Rename workspace", detail: "currently docs" });
+  assert.equal(actions({}).some((a) => a.act === "rename-workspace"), false);
+
+  const bar = ["in", "re", "docs"];
+  assert.deepEqual(renameRow({ bar, from: "docs", query: "  notes " }), {
+    kind: "rename",
+    title: "notes",
+    detail: "rename docs",
+    workspace: "notes",
+  });
+  assert.deepEqual(renameRow({ bar, from: "docs", query: "docs" }), {
+    kind: "rename",
+    title: "docs",
+    detail: "unchanged",
+    workspace: "docs",
+    unchanged: true,
+  });
+  assert.deepEqual(renameRow({ bar, from: "docs", query: "Docs" }), {
+    kind: "rename",
+    title: "Docs",
+    detail: "rename docs",
+    workspace: "Docs",
+  });
+  assert.deepEqual(renameRow({ bar, from: "docs", query: "RE" }), {
+    kind: "refused",
+    title: "RE",
+    detail: "re already exists",
+  });
+  assert.equal(renameRow({ bar, from: "docs", query: "" }).kind, "refused");
+  assert.equal(renameRow({ bar, from: "docs", query: 'bad"x' }).kind, "refused");
+  assert.equal(
+    footerText(footerKeys("actions", { home: false, tabsAllowed: true, renaming: true })),
+    "Enter to rename · Esc to cancel",
+  );
 });

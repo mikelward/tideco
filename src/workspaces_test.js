@@ -660,3 +660,53 @@ test("renameWindows handles chained and cyclic IDs without dropping windows", ()
   assert.equal(blocked.windows[13]?.ws, "oc");
 });
 
+test("renameWorkspace renames standing and ad-hoc workspaces in place, keeping windows, layouts and history", () => {
+  let s = ws.create(["hd"]);
+  s = ws.addWindow(s, 1, "hd");
+  s = ws.send(s, 1, "docs");
+  s = ws.show(s, "docs");
+  s = ws.setLayout(s, "docs", "hd", "monocle");
+  s.homeShownFor = { hd: "docs" };
+  s.shareUndo = { id: 1, n: "docs", display: "hd", share: { singleWidth: 0.7 } };
+  s.restoring = { 99: { ws: "docs", urls: [] } };
+
+  const r = ws.renameWorkspace(s, "docs", "  notes ");
+  assert.equal(r.error, undefined);
+  assert.deepEqual([r.from, r.to], ["docs", "notes"]);
+  assert.equal(r.state.current, "notes");
+  assert.deepEqual(r.state.made, ["in", "notes"]);
+  assert.deepEqual(r.state.workspaces.notes.windows, [1]);
+  assert.equal(Object.hasOwn(r.state.workspaces, "docs"), false);
+  assert.equal(r.state.windows[1].ws, "notes");
+  assert.equal(ws.layoutOf(r.state, "notes", "hd").layout, "monocle");
+  assert.deepEqual(r.state.recent, ["notes"]);
+  assert.equal(r.state.homeShownFor.hd, "notes");
+  assert.equal(r.state.shareUndo.n, "notes");
+  assert.equal(r.state.restoring[99].ws, "notes");
+
+  // Case-only rename is allowed.
+  const cased = ws.renameWorkspace(r.state, "notes", "Notes");
+  assert.equal(cased.error, undefined);
+  assert.equal(cased.state.current, "Notes");
+  assert.equal(cased.state.windows[1].ws, "Notes");
+
+  // Renaming a standing workspace (even unmade) updates standing in place.
+  const stand = ws.renameWorkspace(cased.state, "re", "code");
+  assert.equal(stand.error, undefined);
+  assert.deepEqual(stand.state.standing, ["in", "code", "oc", "me"]);
+
+  // Renaming home updates standing[0] and made.
+  const home = ws.renameWorkspace(stand.state, "in", "home");
+  assert.equal(home.error, undefined);
+  assert.equal(ws.home(home.state), "home");
+  assert.deepEqual(home.state.standing, ["home", "code", "oc", "me"]);
+
+  // Collisions (ignoring case), invalid names, and unknown workspaces are refused.
+  assert.match(ws.renameWorkspace(home.state, "Notes", "CODE").error, /code already exists/);
+  assert.match(ws.renameWorkspace(home.state, "Notes", 'bad"name').error, /can't have quotes/);
+  assert.match(ws.renameWorkspace(home.state, "nope", "x").error, /no workspace named/);
+  // Unchanged name is a no-op returning the original state.
+  const same = ws.renameWorkspace(home.state, "Notes", "Notes");
+  assert.equal(same.state, home.state);
+});
+

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { singleWidth } from "./geometry.js";
-import { DEFAULT_SETTINGS, editShared, load, PER_MACHINE, pick, resolve, SETTINGS_KEY, settingsChanged, SHARED, standingProblems, withWorkspaceSetting, workspaceSetting } from "./settings.js";
+import { DEFAULT_SETTINGS, editShared, load, PER_MACHINE, pick, renameStanding, renameWorkspaceSetting, resolve, SETTINGS_KEY, settingsChanged, SHARED, standingProblems, withWorkspaceSetting, workspaceSetting } from "./settings.js";
 
 test("nothing stored means the defaults", () => {
   assert.deepEqual(resolve(undefined, undefined), { settings: DEFAULT_SETTINGS, errors: [] });
@@ -365,5 +365,38 @@ test("a shared setting that doesn't load, or wouldn't, isn't overwritten", async
 test("resolve treats inherited Object.prototype keys as unknown settings", () => {
   const { errors } = resolve({ toString: 1, constructor: 2 });
   assert.deepEqual(errors, ["unknown setting: toString", "unknown setting: constructor"]);
+});
+
+test("renameWorkspaceSetting moves an entry ignoring case and leaves null or missing entries alone", () => {
+  assert.equal(renameWorkspaceSetting(null, "re", "code"), null);
+  const map = { re: { askForName: true, pinnedApps: ["app-chat"] }, oc: { askForName: false } };
+  assert.equal(renameWorkspaceSetting(map, "me", "notes"), map);
+  assert.equal(renameWorkspaceSetting(map, "re", "re"), map);
+  assert.deepEqual(renameWorkspaceSetting(map, "RE", "code"), {
+    code: { askForName: true, pinnedApps: ["app-chat"] },
+    oc: { askForName: false },
+  });
+  assert.deepEqual(renameWorkspaceSetting(map, "re", "Re"), {
+    Re: { askForName: true, pinnedApps: ["app-chat"] },
+    oc: { askForName: false },
+  });
+});
+
+test("renameStanding updates standing and workspaceSettings in storage.sync without disturbing other keys", async () => {
+  const storage = syncStore({
+    dimStrength: 0.2,
+    standing: ["in", "re", "oc", "me"],
+    workspaceSettings: { re: { askForName: true } },
+  });
+  assert.equal(await renameStanding(storage, "re", "code"), true);
+  assert.deepEqual(storage.box.stored, {
+    dimStrength: 0.2,
+    standing: ["in", "code", "oc", "me"],
+    workspaceSettings: { code: { askForName: true } },
+  });
+  assert.equal(await renameStanding(storage, "adhoc", "notes"), false);
+  await assert.rejects(renameStanding(storage, "code", "OC"), /standing: /);
+  const broken = syncStore({ standing: "junk" });
+  await assert.rejects(renameStanding(broken, "in", "home"), /standing: must be a list/);
 });
 

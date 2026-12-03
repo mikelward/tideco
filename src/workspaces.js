@@ -91,6 +91,13 @@ export function barOrder(state) {
   return [...standing, ...state.made.filter((n) => !standing.includes(n))];
 }
 
+// Open non-standing workspaces in the order they were made.
+export function openAdHoc(state) {
+  if (!state || !Array.isArray(state.made) || !Array.isArray(state.standing)) return [];
+  const standing = state.standing.map((n) => lookup(state, n));
+  return state.made.filter((n) => typeof n === "string" && n !== "" && !standing.includes(n) && !isStanding(state, n));
+}
+
 // The `n`th workspace in bar order, from 1, or null past the last. 0 is
 // the last, as Search+0 is.
 export function nth(state, n) {

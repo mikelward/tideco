@@ -216,19 +216,23 @@ input.label {
 .hours input {
   width: 6ch;
 }
-#standing {
+#standing,
+#open-workspaces {
   width: auto;
 }
-#standing .standing-cell {
+#standing .standing-cell,
+#open-workspaces .standing-cell {
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 16ch;
 }
-#standing .standing-name {
+#standing .standing-name,
+#open-workspaces .standing-name {
   flex: 1 1 auto;
 }
-#standing .edit-name {
+#standing .edit-name,
+#open-workspaces .edit-name {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -237,14 +241,17 @@ input.label {
   background: transparent;
   color: var(--muted);
 }
-#standing .edit-name:hover {
+#standing .edit-name:hover,
+#open-workspaces .edit-name:hover {
   background: var(--hover);
   color: var(--fg);
 }
-#standing input {
+#standing input,
+#open-workspaces input {
   width: 24ch;
 }
-#standing input[aria-invalid="true"] {
+#standing input[aria-invalid="true"],
+#open-workspaces input[aria-invalid="true"] {
   border-color: var(--error);
 }
 .home-apps input {

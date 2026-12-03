@@ -1694,6 +1694,9 @@ Crostini runs kitty, the shell config and the terminal tools, so `conf` and
     live windows, layout settings and `workspaceSettings` entry move to
     the new name (changing only case is allowed), and colliding with
     another standing or open ad-hoc workspace ignoring case is refused.
+  - Below them, when any non-standing workspace is open, **Open
+    workspaces** lists each one in bar order with an edit pencil to
+    rename it inline through the same check.
   - Home's apps are a box for each app key, called by its app's name
     (§9.1), or "App 3, off" for a key with none, which follows a name
     changed under Apps. A box ticked adds its key at the end of the list,

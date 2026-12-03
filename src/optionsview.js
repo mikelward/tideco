@@ -20,6 +20,7 @@ import { movedPage, pageIds, pageToShow, sidebarRows } from "./optionspages.js";
 import { ACCESS as BRIDGE_ACCESS, bridgeText, STATUS_KEY as BRIDGE_KEY } from "./tabsbridge.js";
 import { FILL_KEY, floatingNow, movedRule, siteName, withoutRule, withRule } from "./floating.js";
 import { STATE_KEY } from "./tide.js";
+import { checkName, openAdHoc } from "./workspaces.js";
 
 const $ = (id) => document.getElementById(id);
 const rows = $("clocks").tBodies[0];
@@ -384,6 +385,149 @@ function markStanding() {
   });
 }
 
+// Open non-standing workspaces (§13): shown below standing workspaces when
+// any exist, each with an edit pencil for inline renaming.
+const openWorkspacesSection = $("open-workspaces-section");
+const openWorkspaceRows = $("open-workspaces").tBodies[0];
+let editingOpenName = null;
+let openWorkspacesDirty = false;
+
+function showOpenWorkspaceLabel(tr, name) {
+  tr.dataset.name = name;
+  const cell = tr.cells[0];
+  const wrap = Object.assign(document.createElement("div"), { className: "standing-cell" });
+  const label = Object.assign(document.createElement("span"), { className: "standing-name", textContent: name });
+  const edit = Object.assign(document.createElement("button"), { type: "button", className: "edit-name", title: "Rename" });
+  edit.dataset.icon = "edit";
+  edit.setAttribute("aria-label", `Rename ${name}`);
+  edit.addEventListener("click", () => editOpenWorkspaceRow(tr));
+  wrap.append(label, edit);
+  cell.replaceChildren(wrap);
+}
+
+function editOpenWorkspaceRow(tr) {
+  cancelStandingEdit?.();
+  const oldName = tr.dataset.name;
+  editingOpenName = oldName;
+  const field = Object.assign(document.createElement("input"), {
+    value: oldName,
+    className: "name",
+    ariaLabel: `Rename ${oldName}`,
+    spellcheck: false,
+  });
+  let done = false;
+  let committing = false;
+
+  const markField = () => {
+    const { error } = checkName(field.value);
+    const problem = error ?? "";
+    field.setAttribute("aria-invalid", String(problem !== ""));
+    field.title = problem;
+    return problem;
+  };
+
+  const cancel = ({ focus = false } = {}) => {
+    if (done) return;
+    done = true;
+    if (cancelStandingEdit === cancel) cancelStandingEdit = null;
+    if (editingOpenName === oldName) editingOpenName = null;
+    showErrors([]);
+    if (openWorkspacesDirty) {
+      renderOpenWorkspaces().then(() => {
+        if (focus) [...openWorkspaceRows.rows].find((r) => r.dataset.name === oldName)?.querySelector(".edit-name")?.focus();
+      });
+    } else if (tr.isConnected) {
+      showOpenWorkspaceLabel(tr, oldName);
+      if (focus) tr.querySelector(".edit-name")?.focus();
+    }
+  };
+  cancelStandingEdit = cancel;
+
+  const commit = async () => {
+    if (done || committing) return;
+    const raw = field.value.trim();
+    if (raw === oldName) {
+      cancel({ focus: true });
+      return;
+    }
+    const problem = markField();
+    if (problem) {
+      showErrors([problem]);
+      return;
+    }
+    committing = true;
+    let res;
+    try {
+      res = await chrome.runtime.sendMessage({ renameWorkspace: { from: oldName, to: raw } });
+    } catch (e) {
+      console.error("tide: couldn't rename workspace:", e);
+      res = { error: e?.message ?? String(e) };
+    } finally {
+      committing = false;
+    }
+    if (!res?.ok) {
+      const msg = res?.error ?? "couldn't rename workspace";
+      field.setAttribute("aria-invalid", "true");
+      field.title = msg;
+      showErrors([msg]);
+      return;
+    }
+    done = true;
+    if (cancelStandingEdit === cancel) cancelStandingEdit = null;
+    if (editingOpenName === oldName) editingOpenName = null;
+    showErrors([]);
+    await renderOpenWorkspaces();
+  };
+
+  field.addEventListener("input", markField);
+  field.addEventListener("change", commit);
+  field.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      commit();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      cancel({ focus: true });
+    }
+  });
+  field.addEventListener("blur", () => {
+    if (!done && !committing && field.value.trim() === oldName) cancel();
+  });
+
+  tr.cells[0].replaceChildren(field);
+  markField();
+  field.focus();
+  field.select();
+}
+
+function openWorkspaceRow(name) {
+  const tr = document.createElement("tr");
+  tr.append(document.createElement("td"));
+  showOpenWorkspaceLabel(tr, name);
+  return tr;
+}
+
+async function renderOpenWorkspaces() {
+  try {
+    const state = (await chrome.storage.local.get(STATE_KEY))[STATE_KEY];
+    const open = openAdHoc(state);
+    openWorkspacesSection.hidden = open.length === 0;
+    if (editingOpenName !== null && open.includes(editingOpenName)) {
+      openWorkspacesDirty = true;
+      return;
+    }
+    openWorkspacesDirty = false;
+    if (editingOpenName !== null) {
+      cancelStandingEdit?.();
+      editingOpenName = null;
+    }
+    openWorkspaceRows.replaceChildren(...open.map(openWorkspaceRow));
+  } catch (e) {
+    console.error("tide: couldn't list open workspaces:", e);
+    showErrors([`Couldn't list open workspaces: ${e.message}`]);
+  }
+}
+
 // Home's apps (§6.1): a box for each app key, called by its app's name.
 // The list keeps its own order, which the boxes don't show.
 let homeApps = DEFAULT_SETTINGS.homeApps;
@@ -573,8 +717,11 @@ function toForm(settings) {
   renderBarColors();
   watchedSites = [...settings.watched];
   cancelStandingEdit = null;
+  editingOpenName = null;
+  openWorkspacesDirty = false;
   standingRows.replaceChildren(...settings.standing.map(standingRow));
   markStanding();
+  renderOpenWorkspaces();
   renderHomeApps(settings);
   renderWorkspaceSettings(settings);
   floatRules = settings.floating.map((r) => ({ ...r }));
@@ -833,7 +980,10 @@ $("float-form").addEventListener("submit", async (e) => {
 chrome.windows.onCreated.addListener(() => renderFloatingNow());
 chrome.windows.onRemoved.addListener(() => renderFloatingNow());
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === "local" && changes[STATE_KEY]) renderFloatingNow();
+  if (area === "local" && changes[STATE_KEY]) {
+    renderFloatingNow();
+    renderOpenWorkspaces();
+  }
 });
 
 $("startup-form").addEventListener("submit", async (e) => {

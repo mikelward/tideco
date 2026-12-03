@@ -710,3 +710,13 @@ test("renameWorkspace renames standing and ad-hoc workspaces in place, keeping w
   assert.equal(same.state, home.state);
 });
 
+test("openAdHoc lists only open non-standing workspaces in creation order", () => {
+  let s = ws.create(["a"]);
+  assert.deepEqual(ws.openAdHoc(s), []);
+  s = ws.addWindow(s, 1, "a", { to: "fa" });
+  s = ws.addWindow(s, 2, "a", { to: "re" });
+  s = ws.addWindow(s, 3, "a", { to: "docs" });
+  assert.deepEqual(ws.openAdHoc(s), ["fa", "docs"]);
+  assert.deepEqual(ws.openAdHoc(null), []);
+});
+

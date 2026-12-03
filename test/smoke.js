@@ -278,15 +278,15 @@ test("the options page renders every page and saves changes", async () => {
   assert.equal(await page.locator("#errors").isHidden(), true, await page.locator("#errors").innerText());
 });
 
-// The standing workspaces and home's apps show in their fields (§13), so a
-// save from another field keeps what's stored.
+// The standing workspaces and legacy homeApps show in the home workspace's
+// Start here boxes (§13), so a save from another field keeps what's stored.
 test("a save from the form keeps the standing workspaces and home's apps", async () => {
   await worker.evaluate(() => chrome.storage.sync.set({ settings: { standing: ["mail", "code"], homeApps: ["app-meet"] } }));
   const { page, errors } = await open("src/options.html#workspaces");
-  await page.waitForSelector("#home-apps input");
+  await page.waitForSelector('#workspace-settings fieldset[data-name="mail"] .start-apps input');
   await page.waitForFunction(() => /"app-meet"/.test(document.getElementById("json")?.value ?? ""));
   assert.deepEqual(await page.locator("#standing tbody .standing-name").allInnerTexts(), ["mail", "code"]);
-  assert.deepEqual(await page.locator("#home-apps input:checked").evaluateAll((l) => l.map((i) => i.dataset.command)), ["app-meet"]);
+  assert.deepEqual(await page.locator('#workspace-settings fieldset[data-name="mail"] .start-apps input:checked').evaluateAll((l) => l.map((i) => i.dataset.command)), ["app-meet"]);
   await turnTo(page, "dim");
   await page.locator("#dim-strength").fill("30");
   await page.locator("#dim-strength").dispatchEvent("change");
@@ -299,16 +299,16 @@ test("a save from the form keeps the standing workspaces and home's apps", async
 });
 
 // The Workspaces section (§13): the standing list, home first, and a box
-// for each of home's apps, called by its app's name.
-test("the standing workspaces and home's apps are edited, saved and kept", async () => {
+// for each app under each workspace's Start here, called by its app's name.
+test("the standing workspaces and start apps are edited, saved and kept", async () => {
   const { page, errors } = await open("src/options.html#workspaces");
-  await page.waitForSelector("#home-apps input");
+  await page.waitForSelector('#workspace-settings fieldset[data-name="in"] .start-apps input');
   const names = () => page.locator("#standing tbody .standing-name").allInnerTexts();
   const homeMark = () => page.locator("#standing tbody tr").evaluateAll((l) => l.map((tr) => tr.cells[1].textContent));
   const stored = async () => (await worker.evaluate(() => chrome.storage.sync.get("settings"))).settings;
   assert.deepEqual(await names(), ["in", "re", "oc", "me"]);
   assert.deepEqual(await homeMark(), ["home", "", "", ""]);
-  assert.deepEqual(await page.locator("#home-apps label").allInnerTexts(), ["Google Chat", "Google Calendar", "Google Meet", "YouTube Music", "Secure Shell", "App 6, off", "App 7, off", "App 8, off"]);
+  assert.deepEqual(await page.locator('#workspace-settings fieldset[data-name="in"] .start-apps label').allInnerTexts(), ["Google Chat", "Google Calendar", "Google Meet", "YouTube Music", "Secure Shell", "App 6, off", "App 7, off", "App 8, off"]);
   // Added at the end, with Enter.
   await page.locator("#standing-name").fill(" docs ");
   await page.locator("#standing-name").press("Enter");
@@ -327,25 +327,28 @@ test("the standing workspaces and home's apps are edited, saved and kept", async
   await row(3).getByRole("button", { name: "Remove" }).click();
   await page.waitForFunction(async () => (await chrome.storage.sync.get("settings")).settings?.standing?.length === 4);
   assert.deepEqual((await stored()).standing, ["re", "in", "code", "docs"]);
-  // Home's apps: Meet in, Chat out.
-  await page.locator("#home-apps").getByLabel("Google Meet").check();
-  await page.locator("#home-apps").getByLabel("Google Chat").uncheck();
-  await page.waitForFunction(async () => JSON.stringify((await chrome.storage.sync.get("settings")).settings?.homeApps) === JSON.stringify(["app-calendar", "app-music", "app-meet"]));
+  // Start here on home (re): Meet in, Chat out; Chat on code.
+  await page.getByLabel("Start Google Meet on re").check();
+  await page.getByLabel("Start Google Chat on re").uncheck();
+  await page.waitForFunction(async () => JSON.stringify((await chrome.storage.sync.get("settings")).settings?.workspaceSettings?.re?.startApps) === JSON.stringify(["app-calendar", "app-music", "app-meet"]));
+  await page.getByLabel("Start Google Chat on code").check();
+  await page.waitForFunction(async () => JSON.stringify((await chrome.storage.sync.get("settings")).settings?.workspaceSettings?.code?.startApps) === JSON.stringify(["app-chat"]));
   // A box follows its app's name as it's saved.
   await turnTo(page, "apps-section");
   const meetName = page.locator('#apps tr[data-command="app-meet"] input.name');
   await meetName.fill("Gmail");
   await meetName.dispatchEvent("change");
-  await page.waitForFunction(() => [...document.querySelectorAll("#home-apps label")].some((l) => l.textContent === "Gmail"));
+  await page.waitForFunction(() => [...document.querySelectorAll('#workspace-settings fieldset[data-name="re"] .start-apps label')].some((l) => l.textContent === "Gmail"));
   await turnTo(page, "workspaces");
-  assert.equal(await page.locator("#home-apps").getByLabel("Gmail", { exact: true }).isChecked(), true);
+  assert.equal(await page.getByLabel("Start Gmail on re", { exact: true }).isChecked(), true);
 
   // Kept across a reload.
   await page.reload();
-  await page.waitForSelector("#home-apps input");
+  await page.waitForSelector('#workspace-settings fieldset[data-name="re"] .start-apps input');
   assert.deepEqual(await names(), ["re", "in", "code", "docs"]);
   assert.deepEqual(await homeMark(), ["home", "", "", ""]);
-  assert.deepEqual(await page.locator("#home-apps input:checked").evaluateAll((l) => l.map((i) => i.dataset.command)), ["app-calendar", "app-meet", "app-music"]);
+  assert.deepEqual(await page.locator('#workspace-settings fieldset[data-name="re"] .start-apps input:checked').evaluateAll((l) => l.map((i) => i.dataset.command)), ["app-calendar", "app-meet", "app-music"]);
+  assert.deepEqual(await page.locator('#workspace-settings fieldset[data-name="code"] .start-apps input:checked').evaluateAll((l) => l.map((i) => i.dataset.command)), ["app-chat"]);
   assert.deepEqual(errors, []);
   assert.equal(await page.locator("#errors").isHidden(), true, await page.locator("#errors").innerText());
   await worker.evaluate(() => chrome.storage.sync.remove("settings"));
@@ -356,7 +359,7 @@ test("the standing workspaces and home's apps are edited, saved and kept", async
 // is refused, naming the setting, and what's stored stays.
 test("a standing workspace listed twice is refused, saying why, and isn't saved", async () => {
   const { page, errors } = await open("src/options.html#workspaces");
-  await page.waitForSelector("#home-apps input");
+  await page.waitForSelector("#workspace-settings fieldset");
   const names = () => page.locator("#standing tbody .standing-name").allInnerTexts();
   const stored = async () => (await worker.evaluate(() => chrome.storage.sync.get("settings"))).settings?.standing;
   // Added: refused, and not left in the list.
@@ -398,7 +401,7 @@ test("a standing workspace listed twice is refused, saying why, and isn't saved"
 
 // Each standing workspace's settings (§6.1, §13): none asks while they're
 // unset, and a box changed saves only that workspace's.
-test("each standing workspace's asking and pinned apps are edited, saved and kept", async () => {
+test("each standing workspace's asking, start apps and pinned apps are edited, saved and kept", async () => {
   const { page, errors } = await open("src/options.html#workspaces");
   await page.waitForSelector("#workspace-settings fieldset");
   const stored = async () => (await worker.evaluate(() => chrome.storage.sync.get("settings"))).settings?.workspaceSettings;
@@ -408,6 +411,10 @@ test("each standing workspace's asking and pinned apps are edited, saved and kep
   await page.getByLabel("New windows on re ask for a workspace").check();
   await page.waitForFunction(async () => (await chrome.storage.sync.get("settings")).settings?.workspaceSettings?.re?.askForName === true);
   assert.deepEqual(await stored(), { re: { askForName: true } }, "home doesn't start asking");
+  // Claiming YouTube Music on re automatically unchecks it on home's inherited homeApps.
+  await page.getByLabel("Start YouTube Music on re").check();
+  await page.waitForFunction(async () => JSON.stringify((await chrome.storage.sync.get("settings")).settings?.workspaceSettings?.re?.startApps) === JSON.stringify(["app-music"]));
+  assert.equal(await page.getByLabel("Start YouTube Music on in").isChecked(), false);
   await page.getByLabel("Pin Google Chat on in").check();
   await page.getByLabel("Pin Google Calendar on in").check();
   await page.waitForFunction(async () => (await chrome.storage.sync.get("settings")).settings?.workspaceSettings?.in?.pinnedApps?.length === 2);
@@ -415,13 +422,13 @@ test("each standing workspace's asking and pinned apps are edited, saved and kep
   await page.waitForFunction(async () => (await chrome.storage.sync.get("settings")).settings?.workspaceSettings?.in?.askForName === true);
   await page.getByLabel("New windows on re ask for a workspace").uncheck();
   await page.waitForFunction(async () => (await chrome.storage.sync.get("settings")).settings?.workspaceSettings?.re?.askForName === false);
-  assert.deepEqual(await stored(), { in: { pinnedApps: ["app-chat", "app-calendar"], askForName: true }, re: { askForName: false } });
+  assert.deepEqual(await stored(), { in: { pinnedApps: ["app-chat", "app-calendar"], askForName: true }, re: { askForName: false, startApps: ["app-music"] } });
   // Renaming a standing workspace carries its workspaceSettings over to the new name.
   await page.locator("#standing tbody tr").nth(0).getByRole("button", { name: "Rename in" }).click();
   await page.locator("#standing tbody tr").nth(0).locator("input").fill("home");
   await page.locator("#standing tbody tr").nth(0).locator("input").press("Enter");
   await page.waitForSelector('#workspace-settings fieldset[data-name="home"]');
-  assert.deepEqual(await stored(), { home: { pinnedApps: ["app-chat", "app-calendar"], askForName: true }, re: { askForName: false } });
+  assert.deepEqual(await stored(), { home: { pinnedApps: ["app-chat", "app-calendar"], askForName: true }, re: { askForName: false, startApps: ["app-music"] } });
   // A standing workspace added gets its own boxes.
   await page.locator("#standing-name").fill("docs");
   await page.locator("#standing-name").press("Enter");
@@ -431,6 +438,7 @@ test("each standing workspace's asking and pinned apps are edited, saved and kep
   await page.waitForSelector("#workspace-settings fieldset");
   assert.deepEqual(await asks(), [true, false, false, false, false]);
   assert.deepEqual(await page.locator('#workspace-settings fieldset[data-name="home"] .pinned input:checked').evaluateAll((l) => l.map((i) => i.dataset.command)), ["app-chat", "app-calendar"]);
+  assert.deepEqual(await page.locator('#workspace-settings fieldset[data-name="re"] .start-apps input:checked').evaluateAll((l) => l.map((i) => i.dataset.command)), ["app-music"]);
   // Rename home back to in so the live Chromium window returns to in for later tests.
   await page.locator("#standing tbody tr").nth(0).getByRole("button", { name: "Rename home" }).click();
   await page.locator("#standing tbody tr").nth(0).locator("input").fill("in");

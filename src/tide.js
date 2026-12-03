@@ -3,8 +3,8 @@
 // `api` is `chrome` in the extension and a fake in the tests; only its
 // promise-returning calls are used.
 
-import { appOf, appOfUrl, DEFAULT_APPS, homeAppOf } from "./apps.js";
-import { DEFAULT_SETTINGS, load as loadSettings, renameStanding, renameWorkspaceSetting, workspaceSetting } from "./settings.js";
+import { appOf, appOfUrl, DEFAULT_APPS } from "./apps.js";
+import { DEFAULT_SETTINGS, load as loadSettings, renameStanding, renameWorkspaceSetting, startWorkspaceOfApp, workspaceSetting } from "./settings.js";
 import { overlay } from "./dim.js";
 import { ASK_PAGE, askBounds, askFloat, ASKED_KEY, coveringRule, floatBounds, floatedByOS, floatsBuiltIn, newlyCovered, ruleable, siteOf } from "./floating.js";
 import { Pictures } from "./pictures.js";
@@ -430,10 +430,11 @@ export class Tide {
     this.state = ws.prune(this.state);
   }
 
-  // Whether window `w`, as a sync saw it, is one of home's apps' (§6.1), by
-  // its tab's site.
-  homeApp(w) {
-    return homeAppOf(w, this.apps, this.settings.homeApps) !== null;
+  // The workspace configured for window `w` via startApps (or home's legacy
+  // homeApps fallback), by its tab's site, or null (§6.1).
+  startWorkspace(w) {
+    const app = appOf(w, this.apps);
+    return app ? startWorkspaceOfApp(this.settings, app.command) : null;
   }
 
   // Whether a new window on workspace `n` asks for a workspace, by its
@@ -442,15 +443,16 @@ export class Tide {
     return workspaceSetting(this.settings, n).askForName;
   }
 
-  // A new window joins the workspace showing where it opened, or home if
-  // it's one of home's apps, there or not, as a send (§6.1). One that lands
-  // otherwise on a workspace that asks for a name, and may `ask`, is marked
-  // to ask for a workspace the first time it's focused. `to` names the
-  // workspace it joins instead, as a pinned app's reopened window does.
-  join(s, id, display, { homeApp = false, ask = false, to = null } = {}) {
+  // A new window joins the workspace showing where it opened, or its
+  // configured startApps workspace if it has one, there or not, as a send
+  // (§6.1). One that lands otherwise on a workspace that asks for a name,
+  // and may `ask`, is marked to ask for a workspace the first time it's
+  // focused. `to` names the workspace it joins instead, as a startApps app
+  // or a pinned app's reopened window does.
+  join(s, id, display, { startApp = false, ask = false, to = null } = {}) {
     if (id in s.windows) return s;
-    const joined = ws.addWindow(s, id, display, { to: homeApp ? ws.home(s) : to });
-    if (ask && !homeApp && this.asksOn(joined.windows[id].ws)) joined.windows[id].ask = true;
+    const joined = ws.addWindow(s, id, display, { to });
+    if (ask && !startApp && this.asksOn(joined.windows[id].ws)) joined.windows[id].ask = true;
     return joined;
   }
 
@@ -465,7 +467,7 @@ export class Tide {
     const info = f && s.windows[f.id];
     if (info?.ask) {
       delete info.ask;
-      if (this.asksOn(info.ws) && !this.homeApp(f) && !waiting.includes(f.id)) waiting.push(f.id);
+      if (this.asksOn(info.ws) && this.startWorkspace(f) === null && !waiting.includes(f.id)) waiting.push(f.id);
     }
     return waiting;
   }
@@ -479,7 +481,7 @@ export class Tide {
     while (s.asking?.length > 0) {
       const id = s.asking.shift();
       const w = this.all.get(id);
-      if (!this.windows.has(id) || !w || !(id in s.windows) || !this.asksOn(s.windows[id].ws) || this.homeApp(w)) continue;
+      if (!this.windows.has(id) || !w || !(id in s.windows) || !this.asksOn(s.windows[id].ws) || this.startWorkspace(w) !== null) continue;
       // A new tab page's title, "New Tab", names nothing.
       const tab = w.tabs?.find((t) => t.active);
       const name = /^https?:/.test(tab?.url ?? "") ? ws.shortName(tab.title) : "";
@@ -589,7 +591,8 @@ export class Tide {
       if (w.id in s.windows && s.windows[w.id].display == null) s.windows[w.id].display = displayFor(w, this.displays);
       if (!(w.id in s.windows) || !before || !(w.id in before.windows)) {
         const ask = asks && asksByKind(w) && !appPopups.has(w.id);
-        s = this.join(s, w.id, displayFor(w, this.displays), { homeApp: this.homeApp(w), ask });
+        const target = this.startWorkspace(w);
+        s = this.join(s, w.id, displayFor(w, this.displays), { to: target, startApp: target !== null, ask });
         // The size it opened at, for when it floats (§5.4).
         if (s.windows[w.id] && w.state === "normal") s.windows[w.id].opened = { width: w.width, height: w.height };
         // A window already minimized when tide first sees it stays so.
@@ -1279,16 +1282,17 @@ export class Tide {
   // open, as tide's and KDE's keys launch the app (§9.1). Installed web apps
   // open their own windows, but there's no public way to launch one by
   // origin, so tide opens the site in an app-like popup and tiles it as the
-  // app's. One of home's apps opens on home (§6.1), which comes with it when
-  // it takes focus, since it was asked for.
+  // app's. An app in a workspace's startApps (or home's legacy homeApps)
+  // opens on that workspace (§6.1), which comes with it when it takes focus,
+  // since it was asked for.
   async app(app, display, focused = true) {
-    const homeApp = this.settings.homeApps.includes(appOfUrl(app.url, this.apps)?.command);
-    const w = await this.open({ url: app.url, type: "popup", focused }, display, { homeApp });
-    this.state.appPopups.push(w.id);
     const key = appOfUrl(app.url, this.apps)?.command;
+    const target = key ? startWorkspaceOfApp(this.settings, key) : null;
+    const w = await this.open({ url: app.url, type: "popup", focused }, display, { to: target, startApp: target !== null });
+    this.state.appPopups.push(w.id);
     if (key) this.state.windows[w.id].app = key;
     this.ruleAppFloat(w.id, app.url);
-    return homeApp && focused ? this.activate(w.id) : w.id;
+    return target !== null && focused ? this.activate(w.id) : w.id;
   }
 
   // A rule for an app's site floats it from the start (§5.4), not after a tile.

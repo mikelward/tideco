@@ -12,7 +12,7 @@ import { ITEMS, progress, SETUP_KEY, tick } from "./setup.js";
 import { EXTRAS as BASE_EXTRAS, extrasFor } from "./extras.js";
 import { DEFAULT_SITES } from "./unread.js";
 import { pattern } from "./watchers.js";
-import { DEFAULT_SETTINGS, PER_MACHINE, pick, resolve, SETTINGS_KEY, SHARED, standingProblems, START_MODES, withWorkspaceSetting, workspaceSetting } from "./settings.js";
+import { DEFAULT_SETTINGS, PER_MACHINE, pick, resolve, SETTINGS_KEY, SHARED, standingProblems, START_MODES, withWorkspaceSetting, workspaceSections, workspaceSetting } from "./settings.js";
 import { osName, platform, TABS, TILE, worksUntiled } from "./platform.js";
 import { SECTION_KEY, sectionToShow, settingsSections, SETTINGS_SECTIONS, TOP } from "./launcher.js";
 import { escapeDoes, pageAfterSearch, searchedSidebar } from "./optionssearch.js";
@@ -20,7 +20,7 @@ import { movedPage, pageIds, pageToShow, sidebarRows } from "./optionspages.js";
 import { ACCESS as BRIDGE_ACCESS, bridgeText, STATUS_KEY as BRIDGE_KEY } from "./tabsbridge.js";
 import { FILL_KEY, floatingNow, movedRule, siteName, withoutRule, withRule } from "./floating.js";
 import { STATE_KEY } from "./tide.js";
-import { checkName, openAdHoc } from "./workspaces.js";
+import { checkName, openAdHoc, sameName } from "./workspaces.js";
 
 const $ = (id) => document.getElementById(id);
 const rows = $("clocks").tBodies[0];
@@ -528,60 +528,57 @@ async function renderOpenWorkspaces() {
   }
 }
 
-// Home's apps (§6.1): a box for each app key, called by its app's name.
-// The list keeps its own order, which the boxes don't show.
+// Legacy homeApps kept as stored so workspaces without explicit startApps
+// keep their inherited home apps until edited.
 let homeApps = DEFAULT_SETTINGS.homeApps;
 
-function renderHomeApps(settings) {
-  homeApps = [...settings.homeApps];
-  $("home-apps").replaceChildren(
-    $("home-apps").querySelector("legend"),
-    ...APP_COMMANDS.map((command) => {
-      const box = Object.assign(document.createElement("input"), { type: "checkbox", checked: homeApps.includes(command) });
-      box.dataset.command = command;
-      box.addEventListener("change", async () => {
-        const previous = homeApps;
-        homeApps = withHomeApp(homeApps, command, box.checked);
-        if (!(await save())) {
-          homeApps = previous;
-          box.checked = !box.checked;
-        }
-      });
-      const label = document.createElement("label");
-      label.append(box, Object.assign(document.createElement("span"), { textContent: appLabel(command, settings.apps) }));
-      return label;
-    }),
-  );
-}
-
-// The boxes follow the apps' names as they're saved.
-function nameHomeApps(apps) {
-  for (const box of $("home-apps").querySelectorAll("input")) box.nextElementSibling.textContent = appLabel(box.dataset.command, apps);
-}
-
-// Each standing workspace's own settings (§6.1): whether a new window there
-// asks for a workspace, and its pinned apps, boxes as home's apps have.
+// Each workspace's own settings (§6.1): whether a new window there asks for
+// a workspace, its startApps (opening there), and its pinned apps.
 // Kept as stored, null while unset, until a box changes.
 let workspaceSettings = DEFAULT_SETTINGS.workspaceSettings;
 // What the boxes were drawn for, so a save that changes neither the
-// standing names nor the apps' names leaves them, and their focus, be.
+// workspace sections nor the apps' names leaves them, and their focus, be.
 let drawnFor = "";
 
+function syncStartAppBoxes(settings) {
+  const effective = { ...settings, homeApps, workspaceSettings };
+  for (const set of $("workspace-settings").querySelectorAll("fieldset.workspace-settings")) {
+    const startApps = workspaceSetting(effective, set.dataset.name).startApps;
+    for (const box of set.querySelectorAll(".start-apps input")) {
+      box.checked = startApps.includes(box.dataset.command);
+    }
+  }
+}
+
 function renderWorkspaceSettings(settings) {
+  homeApps = [...settings.homeApps];
   workspaceSettings = settings.workspaceSettings === null ? null : structuredClone(settings.workspaceSettings);
+  const sections = workspaceSections(settings);
   const labels = APP_COMMANDS.map((c) => appLabel(c, settings.apps));
-  drawnFor = JSON.stringify([settings.standing, labels]);
-  const change = async (box, name, field, value) => {
+  drawnFor = JSON.stringify([sections, labels]);
+  const current = (name) => workspaceSetting({ ...settings, homeApps, workspaceSettings }, name);
+  const change = async (box, name, field, value, command) => {
+    if (field === "startApps" && box.checked && command) {
+      const owner = Object.keys(workspaceSettings ?? {}).find(
+        (other) => !sameName(other, name) && workspaceSettings[other]?.startApps?.includes(command),
+      );
+      if (owner) {
+        showErrors([`workspaceSettings: "${name}".startApps: ${command} is already on "${owner}"`]);
+        box.checked = false;
+        return;
+      }
+    }
     const previous = workspaceSettings;
     workspaceSettings = withWorkspaceSetting({ ...settings, workspaceSettings }, name, field, value);
     if (!(await save())) {
       workspaceSettings = previous;
       box.checked = !box.checked;
+    } else if (field === "startApps") {
+      syncStartAppBoxes(settings);
     }
   };
-  const current = (name) => workspaceSetting({ ...settings, workspaceSettings }, name);
   $("workspace-settings").replaceChildren(
-    ...settings.standing.map((name) => {
+    ...sections.map((name) => {
       const set = Object.assign(document.createElement("fieldset"), { className: "home-apps workspace-settings" });
       set.dataset.name = name;
       const ask = Object.assign(document.createElement("input"), { type: "checkbox", className: "ask", checked: current(name).askForName });
@@ -589,6 +586,17 @@ function renderWorkspaceSettings(settings) {
       ask.addEventListener("change", () => change(ask, name, "askForName", ask.checked));
       const askLabel = document.createElement("label");
       askLabel.append(ask, Object.assign(document.createElement("span"), { textContent: "New windows ask for a workspace" }));
+      const start = Object.assign(document.createElement("p"), { className: "start-apps" });
+      start.append(Object.assign(document.createElement("span"), { className: "muted", textContent: "Start here:" }));
+      APP_COMMANDS.forEach((command, i) => {
+        const box = Object.assign(document.createElement("input"), { type: "checkbox", checked: current(name).startApps.includes(command) });
+        box.dataset.command = command;
+        box.setAttribute("aria-label", `Start ${labels[i]} on ${name}`);
+        box.addEventListener("change", () => change(box, name, "startApps", withHomeApp(current(name).startApps, command, box.checked), command));
+        const label = document.createElement("label");
+        label.append(box, Object.assign(document.createElement("span"), { textContent: labels[i] }));
+        start.append(" ", label);
+      });
       const pinned = Object.assign(document.createElement("p"), { className: "pinned" });
       pinned.append(Object.assign(document.createElement("span"), { className: "muted", textContent: "Pinned apps:" }));
       APP_COMMANDS.forEach((command, i) => {
@@ -600,7 +608,7 @@ function renderWorkspaceSettings(settings) {
         label.append(box, Object.assign(document.createElement("span"), { textContent: labels[i] }));
         pinned.append(" ", label);
       });
-      set.append(Object.assign(document.createElement("legend"), { textContent: name }), askLabel, pinned);
+      set.append(Object.assign(document.createElement("legend"), { textContent: name }), askLabel, start, pinned);
       return set;
     }),
   );
@@ -722,7 +730,6 @@ function toForm(settings) {
   standingRows.replaceChildren(...settings.standing.map(standingRow));
   markStanding();
   renderOpenWorkspaces();
-  renderHomeApps(settings);
   renderWorkspaceSettings(settings);
   floatRules = settings.floating.map((r) => ({ ...r }));
   renderFloatRules();
@@ -756,9 +763,8 @@ async function save(value = fromForm()) {
     return false;
   }
   json.value = JSON.stringify(pick(settings, SHARED), null, 2);
-  nameHomeApps(settings.apps);
   renameKeys(settings.apps);
-  if (JSON.stringify([settings.standing, APP_COMMANDS.map((c) => appLabel(c, settings.apps))]) !== drawnFor) renderWorkspaceSettings(settings);
+  if (JSON.stringify([workspaceSections(settings), APP_COMMANDS.map((c) => appLabel(c, settings.apps))]) !== drawnFor) renderWorkspaceSettings(settings);
   return true;
 }
 

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { singleWidth } from "./geometry.js";
-import { DEFAULT_SETTINGS, editShared, load, PER_MACHINE, pick, renameStanding, renameWorkspaceSetting, resolve, SETTINGS_KEY, settingsChanged, SHARED, standingProblems, withWorkspaceSetting, workspaceSetting } from "./settings.js";
+import { DEFAULT_SETTINGS, editShared, load, PER_MACHINE, pick, renameStanding, renameWorkspaceSetting, resolve, SETTINGS_KEY, settingsChanged, SHARED, standingProblems, startWorkspaceOfApp, withWorkspaceSetting, workspaceSections, workspaceSetting, workspaceStartApps } from "./settings.js";
 
 test("nothing stored means the defaults", () => {
   assert.deepEqual(resolve(undefined, undefined), { settings: DEFAULT_SETTINGS, errors: [] });
@@ -273,35 +273,48 @@ test("home's apps refuse a name that's no app key, and one listed twice", () => 
   assert.deepEqual(resolve({ homeApps: ["gmail"] }).settings.homeApps, DEFAULT_SETTINGS.homeApps, "it keeps its default");
 });
 
-test("unset, the workspace settings have no workspace ask for names, and pin nothing", () => {
+test("unset, the workspace settings have no workspace ask for names, pin nothing, and fall back home to homeApps", () => {
   assert.ok(SHARED.includes("workspaceSettings"));
   const { settings } = resolve();
   assert.equal(settings.workspaceSettings, null);
-  assert.deepEqual(workspaceSetting(settings, "in"), { askForName: false, pinnedApps: [] }, "not even home");
-  assert.deepEqual(workspaceSetting(settings, "re"), { askForName: false, pinnedApps: [] });
-  assert.deepEqual(workspaceSetting(resolve({ standing: ["mail", "in"] }).settings, "mail"), { askForName: false, pinnedApps: [] }, "whatever home is named");
-  assert.deepEqual(workspaceSetting(resolve({ workspaceSettings: { in: { askForName: true } } }).settings, "IN"), { askForName: true, pinnedApps: [] }, "home asks once it's turned on, ignoring case");
+  assert.deepEqual(workspaceSetting(settings, "in"), { askForName: false, startApps: DEFAULT_SETTINGS.homeApps, pinnedApps: [] }, "home inherits homeApps");
+  assert.deepEqual(workspaceSetting(settings, "re"), { askForName: false, startApps: [], pinnedApps: [] });
+  assert.deepEqual(workspaceSetting(resolve({ standing: ["mail", "in"] }).settings, "mail"), { askForName: false, startApps: DEFAULT_SETTINGS.homeApps, pinnedApps: [] }, "whatever home is named");
+  assert.deepEqual(workspaceSetting(resolve({ workspaceSettings: { in: { askForName: true } } }).settings, "IN"), { askForName: true, startApps: DEFAULT_SETTINGS.homeApps, pinnedApps: [] }, "home asks once it's turned on, ignoring case");
 });
 
-test("set, each workspace's settings are its own, a missing one or field off", () => {
-  const { settings, errors } = resolve({ workspaceSettings: { " In ": { askForName: true, pinnedApps: ["app-calendar", "app-chat"] }, re: { pinnedApps: [] } } });
+test("set, each workspace's settings are its own, a missing one or field off, and startApps routes apps to any workspace", () => {
+  const { settings, errors } = resolve({ workspaceSettings: { " In ": { askForName: true, pinnedApps: ["app-calendar", "app-chat"] }, re: { startApps: ["app-music"], pinnedApps: [] }, mu: { startApps: ["app-meet"] } } });
   assert.deepEqual(errors, []);
-  assert.deepEqual(settings.workspaceSettings, { In: { askForName: true, pinnedApps: ["app-calendar", "app-chat"] }, re: { pinnedApps: [] } }, "names trimmed");
-  assert.deepEqual(workspaceSetting(settings, "in"), { askForName: true, pinnedApps: ["app-calendar", "app-chat"] });
-  assert.deepEqual(workspaceSetting(settings, "re"), { askForName: false, pinnedApps: [] });
-  assert.deepEqual(workspaceSetting(settings, "oc"), { askForName: false, pinnedApps: [] });
-  assert.deepEqual(workspaceSetting(resolve({ workspaceSettings: {} }).settings, "in"), { askForName: false, pinnedApps: [] }, "an empty object turns home's asking off");
+  assert.deepEqual(settings.workspaceSettings, { In: { askForName: true, pinnedApps: ["app-calendar", "app-chat"] }, re: { startApps: ["app-music"], pinnedApps: [] }, mu: { startApps: ["app-meet"] } }, "names trimmed");
+  assert.deepEqual(workspaceSetting(settings, "in"), { askForName: true, startApps: ["app-chat", "app-calendar"], pinnedApps: ["app-calendar", "app-chat"] }, "claimed app-music is excluded from home's inherited homeApps");
+  assert.deepEqual(workspaceSetting(settings, "re"), { askForName: false, startApps: ["app-music"], pinnedApps: [] });
+  assert.deepEqual(workspaceSetting(settings, "oc"), { askForName: false, startApps: [], pinnedApps: [] });
+  assert.deepEqual(workspaceStartApps(settings), [
+    { workspace: "in", apps: ["app-chat", "app-calendar"] },
+    { workspace: "re", apps: ["app-music"] },
+    { workspace: "mu", apps: ["app-meet"] },
+  ]);
+  assert.equal(startWorkspaceOfApp(settings, "app-chat"), "in");
+  assert.equal(startWorkspaceOfApp(settings, "app-music"), "re");
+  assert.equal(startWorkspaceOfApp(settings, "app-meet"), "mu");
+  assert.equal(startWorkspaceOfApp(settings, "app-5"), null);
+  assert.deepEqual(workspaceSections(settings), ["in", "re", "oc", "me", "mu"]);
+  assert.deepEqual(workspaceSetting(resolve({ workspaceSettings: { in: { startApps: [] } } }).settings, "in").startApps, [], "explicit empty startApps overrides homeApps");
+  assert.deepEqual(workspaceSetting(resolve({ workspaceSettings: {} }).settings, "in"), { askForName: false, startApps: DEFAULT_SETTINGS.homeApps, pinnedApps: [] }, "an empty object keeps home's inherited homeApps");
   assert.deepEqual(resolve({ workspaceSettings: null }).errors, [], "null is unset");
 });
 
-test("the workspace settings refuse a bad name, a name twice, and a bad field", () => {
+test("the workspace settings refuse a bad name, a name twice, a bad field, and cross-workspace duplicate startApps", () => {
   const bad = (workspaceSettings) => resolve({ workspaceSettings }).errors;
   assert.deepEqual(bad([]), ["workspaceSettings: must be an object, keyed by workspace name, or null"]);
   assert.deepEqual(bad({ in: true }), ['workspaceSettings: "in" must be an object']);
   assert.deepEqual(bad({ in: {}, IN: {} }), ['workspaceSettings: "IN" is listed already']);
   assert.deepEqual(bad({ "a@b": {} }), ['workspaceSettings: "a@b": a workspace\'s name can\'t have quotes, backslashes, @ or control characters']);
-  assert.deepEqual(bad({ in: { ask: true } }), ['workspaceSettings: "in": ask isn\'t one of askForName, pinnedApps']);
+  assert.deepEqual(bad({ in: { ask: true } }), ['workspaceSettings: "in": ask isn\'t one of askForName, startApps, pinnedApps']);
   assert.deepEqual(bad({ in: { askForName: "yes" } }), ['workspaceSettings: "in".askForName must be true or false']);
+  assert.deepEqual(bad({ in: { startApps: ["gmail"] } }), ['workspaceSettings: "in".startApps: app 1, "gmail", isn\'t one of app-chat, app-calendar, app-meet, app-music, app-5, app-6, app-7, app-8']);
+  assert.deepEqual(bad({ in: { startApps: ["app-music"] }, mu: { startApps: ["app-music"] } }), ['workspaceSettings: "mu".startApps: app-music is already on "in"']);
   assert.deepEqual(bad({ in: { pinnedApps: ["gmail"] } }), ['workspaceSettings: "in".pinnedApps: app 1, "gmail", isn\'t one of app-chat, app-calendar, app-meet, app-music, app-5, app-6, app-7, app-8']);
   assert.equal(resolve({ workspaceSettings: [] }).settings.workspaceSettings, null, "it keeps its default");
 });

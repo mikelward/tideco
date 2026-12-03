@@ -253,15 +253,18 @@ function checkHomeApps(commands) {
 }
 
 // Each workspace's settings (§6.1), keyed by its name: `askForName`, a new
-// window there asking for a workspace, and `pinnedApps`, app keys as
-// homeApps names them. null is unset. Names are matched ignoring case, so
-// one listed twice that way is refused.
-const WORKSPACE_FIELDS = ["askForName", "pinnedApps"];
+// window there asking for a workspace, `startApps`, app keys whose windows
+// open on that workspace, and `pinnedApps`, app keys whose windows reopen
+// when closed. null is unset. Names are matched ignoring case, so one listed
+// twice that way is refused, and an app key can appear in at most one
+// workspace's `startApps`.
+const WORKSPACE_FIELDS = ["askForName", "startApps", "pinnedApps"];
 
 function checkWorkspaceSettings(value) {
   if (value === null) return null;
   if (typeof value !== "object" || Array.isArray(value)) throw new Error("must be an object, keyed by workspace name, or null");
   const out = {};
+  const seenStart = new Map();
   for (const [raw, o] of Object.entries(value)) {
     const { name, error } = checkName(raw);
     if (error) throw new Error(`${JSON.stringify(raw)}: ${error}`);
@@ -274,6 +277,17 @@ function checkWorkspaceSettings(value) {
     if ("askForName" in o) {
       if (typeof o.askForName !== "boolean") throw new Error(`${at}.askForName must be true or false`);
       settings.askForName = o.askForName;
+    }
+    if ("startApps" in o) {
+      try {
+        settings.startApps = checkHomeApps(o.startApps);
+      } catch (e) {
+        throw new Error(`${at}.startApps: ${e.message}`);
+      }
+      for (const c of settings.startApps) {
+        if (seenStart.has(c)) throw new Error(`${at}.startApps: ${c} is already on "${seenStart.get(c)}"`);
+        seenStart.set(c, name);
+      }
     }
     if ("pinnedApps" in o) {
       try {
@@ -288,13 +302,65 @@ function checkWorkspaceSettings(value) {
 }
 
 // Workspace `name`'s settings, `settings` being resolve's: {askForName,
-// pinnedApps}. A workspace or field they leave out, or all of them while
-// unset, is off, so no workspace asks until you turn it on.
+// startApps, pinnedApps}. A workspace or field they leave out, or all of them
+// while unset, is off, except home's unset `startApps`, which falls back to
+// legacy `homeApps` excluding apps claimed by another workspace's `startApps`.
 export function workspaceSetting(settings, name) {
   const all = settings.workspaceSettings ?? {};
   const key = Object.keys(all).find((n) => sameName(n, name));
   const o = key === undefined ? {} : all[key];
-  return { askForName: o.askForName ?? false, pinnedApps: o.pinnedApps ?? [] };
+  const home = settings.standing?.[0];
+  let startApps;
+  if (o.startApps !== undefined) {
+    startApps = o.startApps;
+  } else if (home !== undefined && sameName(name, home)) {
+    const claimed = new Set();
+    for (const [k, v] of Object.entries(all)) {
+      if (!sameName(k, home) && Array.isArray(v?.startApps)) {
+        for (const c of v.startApps) claimed.add(c);
+      }
+    }
+    startApps = (settings.homeApps ?? []).filter((c) => !claimed.has(c));
+  } else {
+    startApps = [];
+  }
+  return { askForName: o.askForName ?? false, startApps, pinnedApps: o.pinnedApps ?? [] };
+}
+
+// Every workspace that has apps configured to open there, in standing order
+// followed by any extra workspaceSettings entries: [{workspace, apps}].
+export function workspaceStartApps(settings) {
+  const out = [];
+  const seen = [];
+  const add = (ws) => {
+    if (!ws || seen.some((n) => sameName(n, ws))) return;
+    seen.push(ws);
+    const apps = workspaceSetting(settings, ws).startApps;
+    if (apps.length > 0) out.push({ workspace: ws, apps });
+  };
+  for (const ws of settings.standing ?? DEFAULT_STANDING) add(ws);
+  for (const ws of Object.keys(settings.workspaceSettings ?? {})) add(ws);
+  return out;
+}
+
+// The workspace configured for app key `command` (via startApps or home's
+// legacy homeApps fallback), or null.
+export function startWorkspaceOfApp(settings, command) {
+  if (!command) return null;
+  for (const entry of workspaceStartApps(settings)) {
+    if (entry.apps.includes(command)) return entry.workspace;
+  }
+  return null;
+}
+
+// Workspaces that have a settings section on the Workspaces options page:
+// every standing workspace in order, plus any extra workspaceSettings keys.
+export function workspaceSections(settings) {
+  const out = [...(settings.standing ?? DEFAULT_STANDING)];
+  for (const ws of Object.keys(settings.workspaceSettings ?? {})) {
+    if (!out.some((n) => sameName(n, ws))) out.push(ws);
+  }
+  return out;
 }
 
 // The settings with workspace `name`'s `field` set to `value`, as the

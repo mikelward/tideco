@@ -2968,3 +2968,37 @@ test("renameWorkspace retargets pending pinned-app reopens and logs storage fail
     console.error = origError;
   }
 });
+
+test("startApps routes windows, app keys, and startup URLs to any workspace without prompting", async () => {
+  const { chrome, tide } = await setup([HD], [
+    on(HD, 1, { focused: true, url: "https://example.com/" }),
+  ], {
+    standing: ["in", "re"],
+    workspaceSettings: {
+      in: { askForName: true },
+      mu: { startApps: ["app-music"] },
+    },
+  });
+
+  // A YouTube Music window opened on asking workspace `in` joins `mu` and does not ask for a name.
+  await opens(chrome, tide, 2, { type: "app", url: "https://music.youtube.com/watch?v=1" });
+  assert.equal(tide.state.windows[2].ws, "mu");
+  assert.deepEqual(prompts(chrome), [], "startApps app never triggers askForName");
+  assert.equal(tide.state.current, "in", "routed silently without switching away from in");
+
+  // Pressing the app key for YouTube Music opens it on `mu` and switches to `mu`.
+  await tide.command("app-music");
+  const musicWin = chrome.created.at(-1);
+  assert.ok(musicWin);
+  assert.equal(tide.state.windows[musicWin.id].ws, "mu");
+  assert.equal(tide.state.current, "mu");
+
+  // Start at login opens a configured startup URL on its workspace's startApps target in the background.
+  await tide.command("workspace-1");
+  assert.equal(tide.state.current, "in");
+  chrome.store.settings = { startup: ["https://music.youtube.com/"] };
+  await tide.startAtLogin();
+  const startupWin = chrome.created.at(-1);
+  assert.equal(tide.state.windows[startupWin.id].ws, "mu");
+  assert.equal(tide.state.current, "in", "startup runs in the background");
+});

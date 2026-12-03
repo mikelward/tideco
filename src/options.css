@@ -261,6 +261,7 @@ input.label {
 .workspace-settings {
   margin-top: 8px;
 }
+.workspace-settings .start-apps,
 .workspace-settings .pinned {
   margin: 4px 0 0;
 }

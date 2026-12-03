@@ -645,37 +645,45 @@ them over their parent, which is what tide for Linux's §6.4 asks for.
   home. The workspace showing stays put, so it's hidden if home isn't
   showing, as a window moved there is.
 
-**The home workspace's apps** are the web apps you keep open all day: the
-app keys' Chat, Calendar and YouTube Music by default. §9.1 has no mail
-key, so mail is one only once an app key is given its site. A window is
-one of them when its active tab's URL is on that app's site, as the app
-keys find an existing window (§9.1). Without tab search, none is
-(§14.1). The list is a setting beside
-the standing workspaces, `homeApps`, naming app keys
-(`["app-calendar", "app-chat", "app-music"]`). A name that isn't one of
-the four keys, or one listed twice, is refused, naming the setting.
+**Each workspace's apps** are the web apps you keep open on a workspace:
+configured per workspace in `workspaceSettings`' `startApps` (below). For
+home (`standing[0]`), when `workspaceSettings` doesn't set home's
+`startApps`, top-level `homeApps` stays as a fallback (excluding any app
+claimed by another workspace's `startApps`): the app keys' Chat, Calendar
+and YouTube Music by default (`["app-chat", "app-calendar", "app-music"]`).
+§9.1 has no mail key, so mail is one only once an app key is given its
+site. A window is one of them when its active tab's URL is on that app's
+site, as the app keys find an existing window (§9.1). Without tab search,
+none is (§14.1). A name that isn't one of the app keys, or one listed
+twice, is refused, naming the setting.
 
-- An app key for one of them opens its window on home, and home shows with
-  it, since you asked for it and it takes focus *(a guess)*.
+- An app key for one of them opens its window on its configured workspace,
+  and that workspace shows with it, since you asked for it and it takes
+  focus *(a guess)*.
 
 **Each workspace's settings** are a shared setting beside those,
 `workspaceSettings`, keyed by workspace name, as tide for Linux and tide for macOS key
 theirs:
 
 ```json
-{ "in": { "askForName": true, "pinnedApps": ["app-calendar", "app-chat"] } }
+{ "in": { "askForName": true, "startApps": ["app-calendar", "app-chat"], "pinnedApps": ["app-calendar", "app-chat"] }, "mu": { "startApps": ["app-music"] } }
 ```
 
 - Names are matched ignoring case, as everywhere. A name that can't be
-  one, one listed twice, a field that isn't `askForName` or `pinnedApps`,
-  an `askForName` that isn't true or false, or a `pinnedApps` that
-  `homeApps` would refuse is refused, naming the setting.
-- **Unset** (`null`, the default) no workspace asks and nothing is
-  pinned. **Set**, a workspace it leaves out, or a field it leaves out,
-  is off. Asking stays off until you turn it on, since a prompt over each
-  new window gets in the way.
+  one, one listed twice, a field that isn't `askForName`, `startApps` or
+  `pinnedApps`, an `askForName` that isn't true or false, a `startApps` or
+  `pinnedApps` that `homeApps` would refuse, or an app key listed in two
+  workspaces' `startApps`, is refused, naming the setting.
+- **Unset** (`null`, the default) no workspace asks, nothing is pinned,
+  and home falls back to `homeApps`. **Set**, a workspace it leaves out,
+  or a field it leaves out, is off (except home's `homeApps` fallback when
+  home's `startApps` is unset). Asking stays off until you turn it on,
+  since a prompt over each new window gets in the way.
 - **`askForName`**: a new window on that workspace asks for a workspace
-  (the name prompt, below). Home's apps still join home and never ask.
+  (the name prompt, below). An app in any workspace's `startApps` (or
+  home's `homeApps` fallback) joins its workspace and never asks.
+- **`startApps`**, app keys as `homeApps` names them: their windows join
+  that workspace (creating it if needed) and never trigger `askForName`.
 - **`pinnedApps`**, app keys as `homeApps` names them, matched to windows
   by site the same way: on tide for Linux and tide for macOS, a pinned app's window on that
   workspace can't be closed by the desktop's close keys. tide for Chrome can't
@@ -1676,8 +1684,9 @@ Crostini runs kitty, the shell config and the terminal tools, so `conf` and
   change reaches every workspace and replaces what the keys set there, as
   in tide for Linux.
   As on tide for Linux's Workspaces page, the Workspaces page lists the
-  **standing workspaces** (`standing`, §6.1) and **home's apps**
-  (`homeApps`), both shared:
+  **standing workspaces** (`standing`, §6.1) and each workspace's own
+  settings (`workspaceSettings`), both shared (legacy `homeApps` stays
+  as home's fallback when home's `startApps` is unset):
   - The standing workspaces are a list of names, in order, the first
     marked "home", so moving another first makes it home. Each row has
     an edit pencil to the right of its name that opens an inline field
@@ -1697,18 +1706,17 @@ Crostini runs kitty, the shell config and the terminal tools, so `conf` and
   - Below them, when any non-standing workspace is open, **Open
     workspaces** lists each one in bar order with an edit pencil to
     rename it inline through the same check.
-  - Home's apps are a box for each app key, called by its app's name
-    (§9.1), or "App 3, off" for a key with none, which follows a name
-    changed under Apps. A box ticked adds its key at the end of the list,
-    so an imported order stays.
-  - Below them, each standing workspace has its own box, "New windows
-    ask for a workspace", and a box for each app key under "Pinned apps",
-    as home's apps have, saving `workspaceSettings` (§6.1), with a line
-    saying a pinned app's window reopens if you close it. While it's
-    unset every box is off, and a box changed saves only its own
-    workspace's setting. A standing workspace added gets its own boxes,
-    and one renamed keeps its boxes under the new name; settings kept
-    under a name taken out stay, for the JSON to show.
+  - Below them, each standing workspace (and any extra workspace in
+    `workspaceSettings`) has its own box, "New windows ask for a
+    workspace", a box for each app key under "Start here" (`startApps`,
+    called by its app's name, §9.1, or "App 3, off" for a key with none,
+    refusing an app already set on another workspace), and a box for each
+    app key under "Pinned apps", saving `workspaceSettings` (§6.1), with
+    a line saying a pinned app's window reopens if you close it. While
+    `workspaceSettings` is unset every box is off except home's inherited
+    `homeApps`, and a box changed saves only its own workspace's setting.
+    A standing workspace added gets its own boxes, and one renamed keeps
+    its boxes under the new name.
   The Floating page lists the float rules (§5.4) by site, as tide for
   Linux's does by class: arrows move one and × takes it out. A site typed
   at the foot ("meet.google.com", or any address on it) is added with
@@ -1719,7 +1727,7 @@ Crostini runs kitty, the shell config and the terminal tools, so `conf` and
 ### 13.1 Start at login
 
 tide for Linux's Settings page of the same name runs commands once a login, and
-starts home's apps as programs or web addresses. An extension can't run a
+starts each workspace's `startApps` as programs or web addresses. An extension can't run a
 program, so tide for Chrome's list is web addresses alone.
 
 - **Start at login on this Chromebook** lists the websites tide for Chrome opens
@@ -1735,7 +1743,8 @@ program, so tide for Chrome's list is web addresses alone.
   its app (§9.1): an app-like `popup` window that tide for Chrome tiles as an app
   window. They join the workspace showing, on the focused display, else
   the first, in the list's order, and none takes focus, as tide for Linux's
-  background launches don't. One of home's apps (§6.1) joins home, as
+  background launches don't. An app in any workspace's `startApps` (or
+  home's `homeApps` fallback, §6.1) joins its configured workspace, as
   tide for Linux's do.
 - They're tracked from the moment they open, so a Start at login window
   never takes the place of a window Chrome is still restoring (§14.2).

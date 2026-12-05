@@ -27,6 +27,10 @@ before(async () => {
     const info = { os: query.get("os") ?? "cros", arch: "x86-64", nacl_arch: "x86-64" };
     Object.defineProperty(chrome.runtime, "getPlatformInfo", { value: () => Promise.resolve(info), configurable: true });
   });
+  // The pages' clock is fixed, so what the bar's clocks show doesn't change
+  // with the time of day the test runs. 00:30 in London is the widest they
+  // get: two of them are on the day before, and say so.
+  await context.clock.setFixedTime(new Date("2026-12-02T00:30:00Z"));
   worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"));
   // The worker asks the platform at each event, so it tiles from here on;
   // only its startup, which set the toolbar's Linux title, saw Linux.
@@ -730,8 +734,8 @@ test("the Bar page's Layout centers the workspaces and hides the name, live", as
     });
     assert.ok(Math.abs(middle[0] - middle[1]) <= 1, `the workspaces (${middle[0]}) aren't on the bar's middle (${middle[1]})`);
     // Too narrow for the clocks in their half: the workspaces move over
-    // rather than run under them.
-    await page.setViewportSize({ width: 560, height: 700 });
+    // rather than run under them. 600px fits the widest clocks.
+    await page.setViewportSize({ width: 600, height: 700 });
     const [wsRight, cupLeft] = await page.evaluate(() => [
       document.getElementById("workspaces").getBoundingClientRect().right,
       document.getElementById("keep-awake").getBoundingClientRect().left,

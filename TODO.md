@@ -563,6 +563,10 @@ Guesses made on autopilot (2026-10-24), each cheap to undo.
   window or in as the master, on the Layouts page.
 - **A margin setting** (SPEC.md §5.3), for chrometile's 2 px between
   tiles; the margin is 0 today.
+- **A bar too narrow for its items**: at 560 px, with two clocks on the
+  day before ("SF 16:30 −1"), the workspaces run 3 px into the logo and
+  Keep awake, as the center column shrinks below them. Dropping the day
+  marks or a clock first would keep them apart.
 - **Re-render the store screenshot** (`store/screenshot-threecol.html`):
   it shows the old SYD, LAX, NYC and LON clocks.
 

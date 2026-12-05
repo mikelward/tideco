@@ -853,8 +853,19 @@ test("an urgent workspace keeps its chip fill and shows an inline amber dot", as
   const { page, errors } = await open("src/launcher.html?mode=dashboard");
   await page.waitForSelector("#workspaces button");
   const { view: saved } = await worker.evaluate(() => chrome.storage.local.get("view"));
+  // The worker writes its own view after any step, which would put back the
+  // one the test writes: it keeps its view to itself until the test ends.
+  await worker.evaluate(() => {
+    const area = chrome.storage.local;
+    const set = area.set.bind(area);
+    globalThis.smokeSet = set;
+    area.set = (items, ...rest) => {
+      const { view, ...others } = items;
+      return Object.keys(others).length || view === undefined ? set(others, ...rest) : Promise.resolve();
+    };
+  });
   try {
-    await worker.evaluate((v) => chrome.storage.local.set({ view: v }), {
+    await worker.evaluate((v) => globalThis.smokeSet({ view: v }), {
       ...saved,
       focusedDisplay: "0",
       bar: ["in", "re", "oc", "me", "work"],
@@ -901,7 +912,11 @@ test("an urgent workspace keeps its chip fill and shows an inline amber dot", as
     assert.equal(info.in.dot, null, "non-urgent chip has no dot");
     assert.deepEqual(errors, []);
   } finally {
-    await worker.evaluate((v) => chrome.storage.local.set({ view: v }), saved);
+    await worker.evaluate((v) => {
+      chrome.storage.local.set = globalThis.smokeSet;
+      delete globalThis.smokeSet;
+      return chrome.storage.local.set({ view: v });
+    }, saved);
     await page.close();
   }
 });

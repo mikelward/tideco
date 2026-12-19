@@ -17,6 +17,7 @@ jobs:
       contents: write
       pull-requests: write
       actions: write
+      issues: write
     # `inherit`, not a `secrets:` block naming NPM_UPDATE_PAT: the publish
     # job reads the credential from this repository's `npm-update`
     # environment, and an environment secret reaches a called workflow no

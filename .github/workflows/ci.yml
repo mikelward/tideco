@@ -102,7 +102,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v5
         with:
-          node-version: "22"
+          node-version-file: .nvmrc
           # No cache, explicitly: setup-node turns one on by itself when the
           # checked-out package.json names a packageManager, and under
           # pull_request_target that is the pull request's file, writing into
@@ -133,7 +133,7 @@ jobs:
       # which every later run, main's included, would then restore.
       - uses: actions/setup-node@v5
         with:
-          node-version: "22"
+          node-version-file: .nvmrc
           package-manager-cache: false
       - run: npm ci
       # Chromium is ~150 MB, so it's cached per Playwright version; the

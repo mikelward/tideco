@@ -1,11 +1,11 @@
 name: npm update
 
-# Weekly batch of npm dependency updates, from mikelward/npm-update.
+# Daily batch of npm dependency updates, from mikelward/npm-update.
 on:
   schedule:
-    # 06:17 UTC on Saturdays: an off-the-hour minute, since the top of the
+    # 06:17 UTC daily: an off-the-hour minute, since the top of the
     # hour is the busiest slot on the shared scheduler.
-    - cron: '17 6 * * 6'
+    - cron: '17 6 * * *'
   workflow_dispatch:
 
 permissions: {}

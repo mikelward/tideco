@@ -29,7 +29,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@v5
         with:
-          node-version: "22"
+          node-version-file: .nvmrc
       - id: version
         run: echo "version=$(make -s version)" >> "$GITHUB_OUTPUT"
       # Only a push to main publishes. A re-run of one whose version is

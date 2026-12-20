@@ -1,11 +1,13 @@
 name: npm update
 
-# Daily batch of npm dependency updates, from mikelward/npm-update.
+# Twice-weekly batch of npm dependency updates, from mikelward/npm-update.
 on:
   schedule:
-    # 06:17 UTC daily: an off-the-hour minute, since the top of the
-    # hour is the busiest slot on the shared scheduler.
-    - cron: '17 6 * * *'
+    # Wednesdays and Saturdays at 08:47 UTC. Each repository has its own
+    # hour and minute, never the top of the hour, so the fleet's batches
+    # don't reach the package registries together: started in the same
+    # minute, they got Maven Central's rate limit (HTTP 429) on 2026-12-20.
+    - cron: '47 8 * * 3,6'
   workflow_dispatch:
 
 permissions: {}

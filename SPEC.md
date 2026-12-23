@@ -450,14 +450,22 @@ tide for Linux's Lua layout is the reference; the two share test fixtures (§15)
   Krohnkite's behavior. A lone window's resize sets its width, as tide for macOS's does.
   - **Built:** the resize. tide for Chrome keeps where it put each tiled window.
     When a tiled window's width has changed on the same display and work
-    area, the edge that moved sets the part's `mfact`, for the
-    layout it's in: the share that puts that edge where you left it,
-    between 10% and 90%, as the keys keep it and tide for Linux does. The
-    rest retile to match.
-  - Tile and two columns: the master/stack border, from either side.
-    Three columns: either edge of the master, or a stack's inner edge.
-  - A lone window stays centered, so the edge that moved sets its width:
-    twice that edge's distance from the work area's center, between 10%
+    area, dragging an interior vertical edge resizes the tiles beside it:
+    - In `tile` and `threecol` with one stack window, the edge sets the
+      part's `mfact`, between 10% and 90%, as the keys keep it and tide
+      for Linux does.
+    - In `twocol` (with two or more columns, including between masters)
+      and `threecol` (with stacks on either side), each interior vertical
+      boundary moves independently — resizing only the two adjacent
+      columns and storing per-column weights (each column kept at least
+      `10%` for two columns or `5% / (k - 1)` for `k` columns, capped at
+      half the pair) while keeping `mfact` updated to the masters' total
+      share (clamped to 10%–90%). Screen edges do not resize. Keyboard
+      `mfact` / `nmaster` adjustments and settings reloads clear the
+      custom column weights back to equal `twocol` masters and symmetric
+      `threecol` stacks.
+    - A lone window stays centered, so the edge that moved sets its width:
+      twice that edge's distance from the work area's center, between 10%
     and 100%. The right edge wins if both moved. The width is kept on the
     workspace's part, as `mfact` is, in place of the single-window rule.
     It holds whenever that part is down to one tiled window; a second

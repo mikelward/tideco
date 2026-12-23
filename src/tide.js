@@ -647,10 +647,13 @@ export class Tide {
     if (!undo || !s.windows[undo.id]?.movedFrom || s.windows[undo.id].floating) delete s.shareUndo;
     if (resized) {
       const part = ws.layoutOf(s, resized.n, resized.display);
-      const share = resized.singleWidth !== undefined ? { singleWidth: part.singleWidth ?? null } : { mode: resized.mode, mfact: part.modes[resized.mode].mfact };
+      const share = resized.singleWidth !== undefined
+        ? { singleWidth: part.singleWidth ?? null }
+        : { mode: resized.mode, mfact: part.modes[resized.mode].mfact, colW: part.modes[resized.mode].colW ?? null };
       s.shareUndo = { id: resized.id, n: resized.n, display: resized.display, share };
     }
     if (resized?.singleWidth !== undefined) s = ws.setSingleWidth(s, resized.n, resized.display, resized.singleWidth);
+    else if (resized?.colW !== undefined) s = ws.setCols(s, resized.n, resized.display, resized.mode, resized.colW, resized.mfact);
     else if (resized) s = ws.setMfact(s, resized.n, resized.display, resized.mode, resized.mfact);
     delete s.spanned;
     s.asking = this.asking(s, before, wins);
@@ -886,6 +889,8 @@ export class Tide {
     }
     const edge = w.left !== p.left ? "left" : "right";
     const x = edge === "left" ? w.left : w.left + w.width;
+    const cols = geometry.colsFor(p.mode, p.area, p.count, part.modes[p.mode], p.index, edge, x);
+    if (cols !== null) return { n, display, mode: p.mode, colW: cols.colW, mfact: cols.mfact };
     const mfact = geometry.mfactFor(p.mode, p.area, p.count, part.modes[p.mode], this.singleRules(part), p.index, edge, x);
     return mfact === null ? null : { n, display, mode: p.mode, mfact };
   }

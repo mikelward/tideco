@@ -77,6 +77,31 @@ export function tile(area, n, o) {
   return [...rows(cols[0], m), ...rows(cols[1], n - m)];
 }
 
+// Column weights for multi-column layouts (threecol with 2+ stack windows,
+// twocol with 2+ columns), summing to 1. Returns null for single-column or
+// plain 2-column mfact layouts.
+export function colWeights(mode, n, o) {
+  if (n < 2 || !o) return null;
+  if (mode === "threecol") {
+    const m = clamp(o.nmaster ?? 1, 1, n);
+    if (n - m < 2) return null;
+    if (Array.isArray(o.colW) && o.colW.length === 3) return [o.colW[0], o.colW[1], o.colW[2]];
+    if (o.mfact === undefined) return null;
+    const side = (1 - o.mfact) / 2;
+    return [side, o.mfact, side];
+  }
+  if (mode === "twocol") {
+    const m = clamp(o.nmaster ?? 2, 1, n);
+    const k = m === n ? m : m + 1;
+    if (k < 2) return null;
+    if (Array.isArray(o.colW) && o.colW.length === k) return o.colW.slice();
+    if (m === n) return new Array(m).fill(1 / m);
+    if (o.mfact === undefined) return null;
+    return [...new Array(m).fill(o.mfact / m), 1 - o.mfact];
+  }
+  return null;
+}
+
 // Master centered with a stack either side. With a single stack window
 // there is nothing to balance, so it is master + one column. Stack windows
 // alternate right, left, right... so adding one never moves the others to
@@ -90,8 +115,7 @@ export function threecol(area, n, o) {
     const cols = columns(area, [o.mfact, 1 - o.mfact]);
     return [...rows(cols[0], m), cols[1]];
   }
-  const side = (1 - o.mfact) / 2;
-  const cols = columns(area, [side, o.mfact, side]);
+  const cols = columns(area, colWeights("threecol", n, o));
   const nright = Math.ceil(s / 2);
   const right = rows(cols[2], nright);
   const left = rows(cols[0], s - nright);
@@ -109,9 +133,9 @@ export function threecol(area, n, o) {
 export function twocol(area, n, o) {
   if (n <= 0) return [];
   const m = clamp(o.nmaster ?? 2, 1, n);
-  if (m === n) return columns(area, equal(n));
-  const weights = [...new Array(m).fill(o.mfact / m), 1 - o.mfact];
+  const weights = colWeights("twocol", n, o) || [1];
   const cols = columns(area, weights);
+  if (m === n) return cols;
   return [...cols.slice(0, m), ...rows(cols[m], n - m)];
 }
 
@@ -152,6 +176,55 @@ export function singleWidthFor(area, was, now) {
 export const MFACT_MIN = 0.1;
 export const MFACT_MAX = 0.9;
 
+// New column weights and updated mfact when window `i`'s interior `edge`
+// ("left" or "right") is dragged to `x` in twocol (2+ columns) or threecol
+// (2+ stack windows), moving only that boundary. Returns { colW, mfact }
+// (mfact is null when twocol has no stack) or null if the edge is a screen
+// edge or the mode uses plain mfact.
+export function colsFor(mode, area, n, o, i, edge, x) {
+  if (area.w <= 0 || n < 2 || !o) return null;
+  let col = -1;
+  let m = 0;
+  let ncols = 0;
+  if (mode === "threecol") {
+    m = clamp(o.nmaster ?? 1, 1, n);
+    if (n - m < 2) return null;
+    ncols = 3;
+    if (i < m) col = edge === "left" ? 0 : edge === "right" ? 1 : -1;
+    else if ((i - m) % 2 === 0) col = edge === "left" ? 1 : -1;
+    else col = edge === "right" ? 0 : -1;
+  } else if (mode === "twocol") {
+    m = clamp(o.nmaster ?? 2, 1, n);
+    ncols = m === n ? m : m + 1;
+    if (ncols < 2) return null;
+    if (i < m) {
+      if (edge === "left" && i > 0) col = i - 1;
+      else if (edge === "right" && i < ncols - 1) col = i;
+    } else if (edge === "left") {
+      col = m - 1;
+    }
+  }
+  if (col < 0 || col >= ncols - 1) return null;
+  const w = colWeights(mode, n, o);
+  if (!w || w.length !== ncols) return null;
+  let prefix = 0;
+  for (let j = 0; j < col; j++) prefix += w[j];
+  const pair = w[col] + w[col + 1];
+  const minW = Math.min(w.length === 2 ? MFACT_MIN : 0.05 / (w.length - 1), pair / 2);
+  const left = clamp((x - area.x) / area.w - prefix, minW, pair - minW);
+  w[col] = left;
+  w[col + 1] = pair - left;
+  let mfact = null;
+  if (mode === "threecol") {
+    mfact = Math.round(clamp(w[1], MFACT_MIN, MFACT_MAX) * 1000) / 1000;
+  } else if (mode === "twocol" && m < n) {
+    let sum = 0;
+    for (let j = 0; j < m; j++) sum += w[j];
+    mfact = Math.round(clamp(sum, MFACT_MIN, MFACT_MAX) * 1000) / 1000;
+  }
+  return { colW: w, mfact };
+}
+
 // The main share that puts window `i`'s `edge` ("left" or "right") at `x`,
 // for a window you resized by dragging that edge (§5.3), or null if that
 // edge doesn't move with the share: a screen edge, a lone window, monocle.
@@ -161,7 +234,7 @@ export function mfactFor(mode, area, n, o, singleRules, i, edge, x) {
   // Object.assign, not spread: tide on KDE copies this file, and KWin's
   // script engine has no object spread.
   const at = (mfact) => {
-    const b = arrange(mode, area, n, Object.assign({}, o, { mfact }), singleRules)[i];
+    const b = arrange(mode, area, n, Object.assign({}, o, { mfact, colW: undefined }), singleRules)[i];
     return edge === "left" ? b.x : b.x + b.w;
   };
   const [lo, hi] = [MFACT_MIN, MFACT_MAX];

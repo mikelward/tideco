@@ -172,3 +172,50 @@ test("a share dragged past its bounds stops at 10% and 90%, as in tide for Linux
   assert.equal(geometry.mfactFor("tile", AREA, 2, o, [], 0, "right", 990), 0.9);
   assert.equal(geometry.mfactFor("tile", AREA, 2, o, [], 1, "left", 5), 0.1);
 });
+
+const approx = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-6, msg || `${a} ~= ${b}`);
+
+test("colsFor drags each interior column edge independently in twocol and threecol", () => {
+  const o2 = { mfact: 0.5, nmaster: 2 };
+  const r1 = geometry.colsFor("twocol", AREA, 3, o2, 1, "left", 300);
+  approx(r1.colW[0], 0.3);
+  approx(r1.colW[1], 0.2);
+  approx(r1.colW[2], 0.5);
+  assert.equal(r1.mfact, 0.5);
+  const r2 = geometry.colsFor("twocol", AREA, 3, { mfact: 0.5, nmaster: 2, colW: r1.colW }, 1, "right", 600);
+  approx(r2.colW[0], 0.3);
+  approx(r2.colW[1], 0.3);
+  approx(r2.colW[2], 0.4);
+  assert.equal(r2.mfact, 0.6);
+  // Two masters with no stack
+  const rno = geometry.colsFor("twocol", AREA, 2, { mfact: 0.72, nmaster: 2 }, 1, "left", 600);
+  approx(rno.colW[0], 0.6);
+  approx(rno.colW[1], 0.4);
+  assert.equal(rno.mfact, null);
+  // Narrow twocol mfact 0.1 drags without jumping
+  const rn1 = geometry.colsFor("twocol", AREA, 3, { mfact: 0.1, nmaster: 2 }, 1, "left", 60);
+  approx(rn1.colW[0], 0.06);
+  approx(rn1.colW[1], 0.04);
+  approx(rn1.colW[2], 0.9);
+  const rn2 = geometry.colsFor("twocol", AREA, 3, { mfact: 0.1, nmaster: 2, colW: rn1.colW }, 1, "right", 104);
+  approx(rn2.colW[0], 0.06);
+  approx(rn2.colW[1], 0.044);
+  approx(rn2.colW[2], 0.896);
+  // Threecol independent left and right drags
+  const o3 = { mfact: 0.5, nmaster: 1 };
+  const t1 = geometry.colsFor("threecol", AREA, 3, o3, 0, "left", 200);
+  approx(t1.colW[0], 0.2);
+  approx(t1.colW[1], 0.55);
+  approx(t1.colW[2], 0.25);
+  assert.equal(t1.mfact, 0.55);
+  const t2 = geometry.colsFor("threecol", AREA, 3, { mfact: t1.mfact, nmaster: 1, colW: t1.colW }, 1, "left", 700);
+  approx(t2.colW[0], 0.2);
+  approx(t2.colW[1], 0.5);
+  approx(t2.colW[2], 0.3);
+  assert.equal(t2.mfact, 0.5);
+  // Outer screen edges return null
+  assert.equal(geometry.colsFor("twocol", AREA, 3, o2, 0, "left", 50), null);
+  assert.equal(geometry.colsFor("twocol", AREA, 3, o2, 2, "right", 950), null);
+  assert.equal(geometry.colsFor("threecol", AREA, 3, o3, 2, "left", 50), null);
+  assert.equal(geometry.colsFor("threecol", AREA, 3, o3, 1, "right", 950), null);
+});

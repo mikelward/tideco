@@ -1932,6 +1932,49 @@ test("dragging a stack window's left edge sets the main share too", async () => 
   assert.deepEqual(chrome.box(1), { x: 0, y: 0, w: 768, h: 1032 });
 });
 
+test("in twocol, dragging either side of a column moves only that edge and grow resets it", async () => {
+  const { chrome, tide } = await setup([HD], [on(HD, 1, { focused: true }), on(HD, 2), on(HD, 3)]);
+  await tide.command("layout-next");
+  await tide.command("layout-next");
+  assert.equal(ws.layoutOf(tide.state, "in", "hd").layout, "twocol");
+  const b1 = chrome.box(1);
+  const b2 = chrome.box(2);
+  const b3 = chrome.box(3);
+  // Drag second master's left edge right by 100 px: stack stays put
+  Object.assign(chrome.win(2), { left: b2.x + 100, width: b2.w - 100 });
+  await tide.event();
+  assert.equal(chrome.box(1).w, b1.w + 100);
+  assert.equal(chrome.box(2).x, b2.x + 100);
+  assert.deepEqual(chrome.box(3), b3);
+  // Drag second master's right edge right by 96 px: first master stays put
+  const b1Mid = chrome.box(1);
+  const b2Mid = chrome.box(2);
+  Object.assign(chrome.win(2), { left: b2Mid.x, width: b2Mid.w + 96 });
+  await tide.event();
+  assert.deepEqual(chrome.box(1), b1Mid);
+  assert.equal(chrome.box(3).x, b3.x + 96);
+  // Keyboard grow clears custom column weights and restores equal masters
+  await tide.command("grow");
+  assert.equal(ws.layoutOf(tide.state, "in", "hd").modes.twocol.colW, undefined);
+  assert.ok(Math.abs(chrome.box(1).w - chrome.box(2).w) <= 1);
+});
+
+test("in threecol, dragging either side of the master moves only that edge", async () => {
+  const { chrome, tide } = await setup([HD], [on(HD, 1, { focused: true }), on(HD, 2), on(HD, 3)]);
+  await tide.command("layout-next");
+  assert.equal(ws.layoutOf(tide.state, "in", "hd").layout, "threecol");
+  const bMaster = chrome.box(1);
+  const bRight = chrome.box(2);
+  const bLeft = chrome.box(3);
+  Object.assign(chrome.win(1), { left: bMaster.x - 96, width: bMaster.w + 96 });
+  await tide.event();
+  assert.equal(chrome.box(3).w, bLeft.w - 96);
+  assert.deepEqual(chrome.box(2), bRight);
+  await tide.command("grow");
+  assert.equal(ws.layoutOf(tide.state, "in", "hd").modes.threecol.colW, undefined);
+  assert.ok(Math.abs(chrome.box(3).w - chrome.box(2).w) <= 1);
+});
+
 test("a resize the share can't follow is put back", async () => {
   const { chrome, tide } = await setup([HD], [on(HD, 1, { focused: true }), on(HD, 2)]);
   // The master's left edge is the screen's.

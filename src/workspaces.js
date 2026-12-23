@@ -550,9 +550,15 @@ const clampMfact = (mfact) => Math.min(MFACT_MAX, Math.max(MFACT_MIN, mfact));
 export function adjust(state, name, displayId, mode, change) {
   const s = clone(state);
   const m = settingsOf(s, name, displayId).modes[mode];
-  if ("mfact" in change) m.mfact = clampMfact(m.mfact + change.mfact);
+  if ("mfact" in change) {
+    m.mfact = clampMfact(m.mfact + change.mfact);
+    delete m.colW;
+  }
   // Tile alone works with no main window, as in tide.
-  if ("nmaster" in change) m.nmaster = Math.max(mode === "tile" ? 0 : 1, m.nmaster + change.nmaster);
+  if ("nmaster" in change) {
+    m.nmaster = Math.max(mode === "tile" ? 0 : 1, m.nmaster + change.nmaster);
+    delete m.colW;
+  }
   return s;
 }
 
@@ -560,7 +566,19 @@ export function adjust(state, name, displayId, mode, change) {
 // bounds the keys keep to.
 export function setMfact(state, name, displayId, mode, mfact) {
   const s = clone(state);
-  settingsOf(s, name, displayId).modes[mode].mfact = clampMfact(mfact);
+  const m = settingsOf(s, name, displayId).modes[mode];
+  m.mfact = clampMfact(mfact);
+  delete m.colW;
+  return s;
+}
+
+// Independent column weights set by dragging an interior boundary in twocol
+// or threecol, keeping mfact in sync when present.
+export function setCols(state, name, displayId, mode, colW, mfact = null) {
+  const s = clone(state);
+  const m = settingsOf(s, name, displayId).modes[mode];
+  m.colW = [...colW];
+  if (mfact !== null && mfact !== undefined) m.mfact = clampMfact(mfact);
   return s;
 }
 
@@ -572,9 +590,9 @@ export function setSingleWidth(state, name, displayId, width) {
   return s;
 }
 
-// Workspace `name`'s share on `displayId` back to `share`, {mode, mfact}
-// or {singleWidth}, null for none, as layoutOf gave it before a resize set
-// it (§5.3). Stored, so null, which JSON keeps, not undefined.
+// Workspace `name`'s share on `displayId` back to `share`, {mode, mfact,
+// colW?} or {singleWidth}, null for none, as layoutOf gave it before a
+// resize set it (§5.3). Stored, so null, which JSON keeps, not undefined.
 export function restoreShare(state, name, displayId, share) {
   if (!Object.hasOwn(state.workspaces, name)) return state;
   const single = share && "singleWidth" in share;
@@ -584,7 +602,12 @@ export function restoreShare(state, name, displayId, share) {
   if (single) {
     if (share.singleWidth === null) delete part.singleWidth;
     else part.singleWidth = share.singleWidth;
-  } else part.modes[share.mode].mfact = share.mfact;
+  } else {
+    const m = part.modes[share.mode];
+    m.mfact = share.mfact;
+    if (Array.isArray(share.colW)) m.colW = [...share.colW];
+    else delete m.colW;
+  }
   return s;
 }
 
